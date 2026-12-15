@@ -59,6 +59,9 @@
 
     <main class="max-w-6xl mx-auto px-3 sm:px-4 py-5 sm:py-8 w-full">
 
+        <!-- Thanh theo dõi trạng thái & thông báo đơn vừa đặt -->
+        <div id="order-status-strip" class="hidden mb-4 sm:mb-5 space-y-2"></div>
+
         <div class="mb-4 sm:mb-6">
             <h1 class="text-xl sm:text-2xl font-black text-slate-900">Thực Đơn Đầy Đủ</h1>
             <p class="text-xs text-slate-500 mt-1">Chọn món theo sở thích rồi chốt đơn. Giá trị dinh dưỡng là ước tính cho mỗi phần.</p>
@@ -888,6 +891,9 @@
                 });
                 const data = await res.json().catch(() => ({}));
                 if (!res.ok) throw new Error(data.message || 'Không gửi được đơn, vui lòng thử lại.');
+                if (window.OrderNotify && data.trackToken) {
+                    OrderNotify.trackOrder(data.id, data.trackToken, data.totalPrice);
+                }
                 cart = {}; persistCart(); renderMenu();
                 document.getElementById('note-extra').value = '';
                 btn.textContent = 'Đã lưu đơn, đang xác nhận...';
@@ -938,6 +944,12 @@
             renderCart();
             initAccount().finally(loadSuggestions); // chờ biết đã đăng nhập hay chưa rồi mới lấy gợi ý
         });
+    </script>
+    <script src="/order-notify.js"></script>
+    <script>
+        if (window.OrderNotify) {
+            OrderNotify.init({ pollMember: true, stripId: 'order-status-strip', pollMs: 5000 });
+        }
     </script>
 <script>
     if ('serviceWorker' in navigator) {

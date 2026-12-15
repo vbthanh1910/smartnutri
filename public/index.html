@@ -78,6 +78,9 @@
 
     <main class="max-w-6xl mx-auto px-3 sm:px-4 py-5 sm:py-8 flex-grow w-full">
 
+        <!-- Thanh theo dõi trạng thái & thông báo đơn vừa đặt -->
+        <div id="order-status-strip" class="hidden max-w-3xl mx-auto mb-4 sm:mb-5 space-y-2"></div>
+
         <!-- BƯỚC 1 -->
         <section id="step-1-container" class="max-w-3xl mx-auto transition-all duration-300">
             <div class="bg-white rounded-3xl p-5 sm:p-8 shadow-sm border border-slate-200">
@@ -664,6 +667,12 @@
             container.appendChild(toast);
             lucide.createIcons();
             setTimeout(() => toast.remove(), 2500);
+        }
+    </script>
+    <script src="/order-notify.js"></script>
+    <script>
+        if (window.OrderNotify) {
+            OrderNotify.init({ pollMember: true, stripId: 'order-status-strip', pollMs: 5000 });
         }
     </script>
 <script>

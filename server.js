@@ -254,6 +254,54 @@ function calcOrderTotalPrice(items) {
     }, 0);
 }
 
+const TRACK_SECRET = crypto.createHash('sha256')
+    .update('smartnutri-track|' + SUPABASE_SECRET_KEY.trim() + '|' + ADMIN_PASSWORD.trim())
+    .digest();
+function makeTrackToken(orderId) {
+    return crypto.createHmac('sha256', TRACK_SECRET).update(String(orderId)).digest('hex').slice(0, 32);
+}
+const statusLimiter = makeLimiter(120, 'Kiểm tra trạng thái quá nhanh, vui lòng thử lại sau ít phút.');
+
+// Khách (kể cả khách vãng lai) kiểm tra trạng thái đơn của mình bằng mã ký trackToken (không lộ thông tin cá nhân)
+app.post('/api/orders/status', statusLimiter, wrap(async (req, res) => {
+    const raw = req.body && Array.isArray(req.body.orders) ? req.body.orders.slice(0, 10) : [];
+    const validIds = [];
+    const seen = new Set();
+    for (const item of raw) {
+        const id = Number(item && item.id);
+        const token = String((item && item.token) || '').trim();
+        if (!Number.isInteger(id) || id < 1 || seen.has(id) || token.length !== 32) continue;
+        if (safeEqual(token, makeTrackToken(id))) {
+            seen.add(id);
+            validIds.push(id);
+        }
+    }
+    if (!validIds.length) return res.json({ status: 'success', orders: [] });
+
+    const { data, error } = await supabase
+        .from('orders')
+        .select('id, status, preparing_at, completed_at, total_calories, items')
+        .in('id', validIds);
+
+    if (error) {
+        console.error('[SUPABASE] Lỗi khi đọc trạng thái đơn:', error.message);
+        return res.status(500).json({ status: 'error', message: 'Không đọc được trạng thái đơn.' });
+    }
+    const orders = (data || []).map(o => {
+        const items = Array.isArray(o.items) ? o.items : [];
+        return {
+            id: o.id,
+            status: o.status || 'pending',
+            preparing_at: o.preparing_at || null,
+            completed_at: o.completed_at || null,
+            total_calories: Number(o.total_calories) || 0,
+            total_price: calcOrderTotalPrice(items),
+            item_count: items.reduce((s, i) => s + (Number(i && i.qty) || 0), 0)
+        };
+    });
+    res.json({ status: 'success', orders });
+}));
+
 // Khách xem các đơn của chính mình + tiến độ
 app.get('/api/my-orders', requireCustomer, wrap(async (req, res) => {
     const { data, error } = await supabase
@@ -351,7 +399,7 @@ app.post('/api/orders', orderLimiter, wrap(async (req, res) => {
     }
 
     console.log(`[SUPABASE] Đã lưu đơn #${data.id} của ${name}${customer ? ` (tài khoản #${customer.id})` : ' (khách vãng lai)'}`);
-    res.status(201).json({ status: 'success', id: data.id, totalPrice, linked: !!customer, message: `Đã lưu đơn #${data.id}!` });
+    res.status(201).json({ status: 'success', id: data.id, totalPrice, trackToken: makeTrackToken(data.id), linked: !!customer, message: `Đã lưu đơn #${data.id}!` });
 }));
 
 // ---------- Lời khuyên dinh dưỡng từ Gemini ----------

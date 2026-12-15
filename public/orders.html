@@ -231,7 +231,9 @@
                 const res = await fetch('/api/my-orders', { headers: { Authorization: 'Bearer ' + token } });
                 if (res.status === 401) { saveToken(''); customer = null; clearInterval(timer); return showAuth(); }
                 if (!res.ok) throw new Error('Lỗi máy chủ (' + res.status + ')');
-                renderOrders(await res.json());
+                const orders = await res.json();
+                renderOrders(orders);
+                if (window.OrderNotify) OrderNotify.ingestMemberOrders(orders);
                 st.textContent = 'Tự cập nhật mỗi 8 giây';
             } catch (err) {
                 st.textContent = '⚠️ ' + err.message;
@@ -252,6 +254,12 @@
             }
         }
         init();
+    </script>
+    <script src="/order-notify.js"></script>
+    <script>
+        if (window.OrderNotify) {
+            OrderNotify.init({ pollMember: false, pollMs: 6000 });
+        }
     </script>
 <script>
     if ('serviceWorker' in navigator) {
