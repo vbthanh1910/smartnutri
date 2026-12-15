@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#0f172a">
     <link rel="manifest" href="/manifest.json" />
     <link rel="apple-touch-icon" href="/icons/icon-192.png" />
-    <title>SmartNutri Admin - Trang Quản Lý Đơn Hàng</title>
+    <title>SmartNutri Admin - Quản Lý Đơn Hàng & Thực Đơn</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <style>
         html { -webkit-text-size-adjust: 100%; }
@@ -18,15 +18,19 @@
             50% { border-color: #ef4444; }
         }
         .new-order-card { animation: alertPulse 1.5s infinite; }
+        .drop-active { border-color: #10b981 !important; background-color: rgba(16, 185, 129, 0.1) !important; }
         @media (max-width: 640px) {
             input, select, textarea { font-size: 16px !important; }
             button, a { touch-action: manipulation; }
         }
     </style>
 </head>
-<body class="text-slate-100 min-h-screen p-3 sm:p-6" style="padding-bottom: calc(1rem + env(safe-area-inset-bottom, 0px));">
+<body class="text-slate-100 min-h-screen p-3 sm:p-6" style="padding-bottom: calc(1.5rem + env(safe-area-inset-bottom, 0px));">
 
-    <!-- Form đăng nhập (thay cho prompt(), vì một số trình xem trước không hỗ trợ prompt) -->
+    <!-- Thông báo nhanh -->
+    <div id="toast-container" class="fixed top-3 left-3 right-3 sm:left-auto sm:right-5 sm:top-5 z-[60] flex flex-col items-stretch sm:items-end gap-2 pointer-events-none"></div>
+
+    <!-- Form đăng nhập -->
     <div id="login-box" class="hidden fixed inset-0 z-50 bg-slate-950 flex items-center justify-center p-4">
         <form onsubmit="submitLogin(event)" class="bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8 w-full max-w-sm space-y-4">
             <div class="text-center">
@@ -41,31 +45,200 @@
     </div>
 
     <div class="max-w-5xl mx-auto">
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 sm:pb-6 border-b border-slate-800 mb-5 sm:mb-8">
+        <!-- Header -->
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 sm:pb-6 border-b border-slate-800 mb-4 sm:mb-6">
             <div class="flex items-center gap-3 min-w-0">
                 <div class="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-emerald-500 flex items-center justify-center text-slate-950 font-black text-xl sm:text-2xl shrink-0">⚡</div>
                 <div class="min-w-0">
-                    <h1 class="text-lg sm:text-2xl font-black text-white leading-tight">Trang Quản Lý Đơn Hàng</h1>
+                    <h1 class="text-lg sm:text-2xl font-black text-white leading-tight">SmartNutri Admin</h1>
                     <p class="text-xs text-slate-400">Trạng thái: <span id="status" class="text-emerald-400 font-bold">🟢 Đang kết nối</span></p>
                 </div>
             </div>
-            <div class="flex gap-2">
-                <button onclick="logout()" class="flex-1 sm:flex-none px-4 py-3 sm:py-2 bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 text-xs font-bold rounded-xl transition">Đăng xuất</button>
-                <button id="btn-clear" onclick="clearAllOrders()" class="flex-1 sm:flex-none px-4 py-3 sm:py-2 bg-rose-600/20 text-rose-400 border border-rose-500/30 hover:bg-rose-600/30 text-xs font-bold rounded-xl transition">
+            <div class="flex flex-wrap gap-2">
+                <a href="menu.html" target="_blank" class="flex-1 sm:flex-none text-center px-4 py-3 sm:py-2 bg-slate-800 text-emerald-400 border border-emerald-500/30 hover:bg-slate-700 text-xs font-bold rounded-xl transition whitespace-nowrap">
+                    👁️ Xem Thực Đơn
+                </a>
+                <button onclick="logout()" class="flex-1 sm:flex-none px-4 py-3 sm:py-2 bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 text-xs font-bold rounded-xl transition whitespace-nowrap">Đăng xuất</button>
+                <button id="btn-clear" onclick="clearAllOrders()" class="w-full sm:w-auto px-4 py-3 sm:py-2 bg-rose-600/20 text-rose-400 border border-rose-500/30 hover:bg-rose-600/30 text-xs font-bold rounded-xl transition whitespace-nowrap">
                     🗑️ Xóa Lịch Sử Đơn
                 </button>
             </div>
         </div>
 
-        <div class="flex items-center justify-between gap-2 mb-3 sm:mb-4">
-            <h2 class="text-sm sm:text-base font-extrabold text-slate-300">📥 Danh Sách Đơn Hàng:</h2>
-            <span id="order-count-badge" class="px-3 py-1 bg-slate-800 text-xs font-bold rounded-full text-slate-300 whitespace-nowrap">0 đơn</span>
+        <!-- Thanh chuyển mục chính: Đơn hàng / Upload & Quản lý món -->
+        <div class="grid grid-cols-2 gap-2 p-1.5 bg-slate-900 border border-slate-800 rounded-2xl mb-5 sm:mb-7">
+            <button id="nav-orders" onclick="switchSection('orders')" class="py-3 px-3 rounded-xl text-xs sm:text-sm font-black transition flex items-center justify-center gap-2 bg-emerald-500 text-slate-950">
+                <span>📥 Đơn Hàng</span>
+                <span id="nav-orders-badge" class="px-2 py-0.5 rounded-full text-[10px] font-black bg-slate-950/20">0</span>
+            </button>
+            <button id="nav-menu" onclick="switchSection('menu')" class="py-3 px-3 rounded-xl text-xs sm:text-sm font-black transition flex items-center justify-center gap-2 text-slate-300 hover:bg-slate-800">
+                <span>🍽️ Upload & Quản Lý Món</span>
+                <span id="nav-menu-badge" class="px-2 py-0.5 rounded-full text-[10px] font-black bg-slate-800 text-slate-300">0</span>
+            </button>
         </div>
 
-        <!-- Bộ lọc theo trạng thái: cuộn ngang trên điện thoại -->
-        <div id="filter-tabs" class="flex gap-2 mb-4 sm:mb-5 overflow-x-auto sm:flex-wrap no-scrollbar -mx-3 px-3 sm:mx-0 sm:px-0"></div>
+        <!-- ==================== MỤC 1: ĐƠN HÀNG ==================== -->
+        <section id="section-orders">
+            <div class="flex items-center justify-between gap-2 mb-3 sm:mb-4">
+                <h2 class="text-sm sm:text-base font-extrabold text-slate-300">📥 Danh Sách Đơn Hàng:</h2>
+                <span id="order-count-badge" class="px-3 py-1 bg-slate-800 text-xs font-bold rounded-full text-slate-300 whitespace-nowrap">0 đơn</span>
+            </div>
 
-        <div id="orders-container" class="space-y-3 sm:space-y-4"></div>
+            <!-- Bộ lọc theo trạng thái -->
+            <div id="filter-tabs" class="flex gap-2 mb-4 sm:mb-5 overflow-x-auto sm:flex-wrap no-scrollbar -mx-3 px-3 sm:mx-0 sm:px-0"></div>
+
+            <div id="orders-container" class="space-y-3 sm:space-y-4"></div>
+        </section>
+
+        <!-- ==================== MỤC 2: UPLOAD & QUẢN LÝ MÓN ==================== -->
+        <section id="section-menu" class="hidden space-y-6">
+            <!-- Form upload / sửa món -->
+            <div id="dish-form-card" class="bg-slate-900 border border-slate-800 rounded-3xl p-4 sm:p-6">
+                <div class="flex flex-wrap items-center justify-between gap-2 pb-4 mb-5 border-b border-slate-800">
+                    <div>
+                        <h2 id="dish-form-title" class="text-base sm:text-lg font-black text-white">⬆️ Upload Món Mới Lên Thực Đơn</h2>
+                        <p id="dish-form-sub" class="text-xs text-slate-400 mt-0.5">Món mới sẽ hiển thị ngay trên trang thực đơn của khách hàng.</p>
+                    </div>
+                    <span id="dish-edit-badge" class="hidden px-3 py-1 rounded-full text-[11px] font-black bg-amber-500/20 text-amber-300 border border-amber-500/40">✏️ Đang chỉnh sửa món</span>
+                </div>
+
+                <form id="dish-form" onsubmit="submitDishForm(event)" class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                    <!-- Cột trái: Upload ảnh món -->
+                    <div class="lg:col-span-5 space-y-3">
+                        <div class="flex items-center justify-between">
+                            <label class="text-xs font-extrabold text-slate-300 uppercase">Ảnh món ăn</label>
+                            <div class="flex bg-slate-950 p-0.5 rounded-lg border border-slate-800 text-[11px] font-bold">
+                                <button type="button" id="img-mode-file" onclick="setImageMode('file')" class="px-2.5 py-1 rounded-md bg-emerald-500 text-slate-950">📷 Tải ảnh</button>
+                                <button type="button" id="img-mode-url" onclick="setImageMode('url')" class="px-2.5 py-1 rounded-md text-slate-400 hover:text-white">🔗 Dán link</button>
+                            </div>
+                        </div>
+
+                        <!-- Vùng tải file ảnh -->
+                        <div id="img-file-wrap" class="space-y-2">
+                            <div id="img-dropzone"
+                                 onclick="document.getElementById('dish-file').click()"
+                                 class="relative cursor-pointer rounded-2xl border-2 border-dashed border-slate-700 hover:border-emerald-500/60 bg-slate-950/70 transition overflow-hidden aspect-[16/10] flex flex-col items-center justify-center p-4 text-center">
+                                <img id="dish-preview-img" src="" alt="Xem trước ảnh món" class="hidden absolute inset-0 w-full h-full object-cover">
+                                <div id="dish-preview-placeholder" class="space-y-1.5">
+                                    <div class="text-3xl">📸</div>
+                                    <p class="text-xs font-bold text-slate-200">Bấm chọn ảnh hoặc kéo thả vào đây</p>
+                                    <p class="text-[11px] text-slate-500">Hỗ trợ JPG, PNG, WebP, GIF (tự tối ưu kích thước)</p>
+                                </div>
+                            </div>
+                            <input id="dish-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif" class="hidden" onchange="handleFileSelect(event)">
+                            <div class="flex items-center justify-between gap-2 text-[11px]">
+                                <span id="dish-file-info" class="text-slate-400 truncate">Chưa chọn ảnh mới</span>
+                                <button type="button" id="btn-clear-img" onclick="clearDishImage()" class="hidden text-rose-400 hover:text-rose-300 font-bold whitespace-nowrap">✕ Xóa ảnh</button>
+                            </div>
+                        </div>
+
+                        <!-- Vùng nhập link ảnh -->
+                        <div id="img-url-wrap" class="hidden space-y-2">
+                            <input id="dish-img-url" type="text" maxlength="600" placeholder="https://... hoặc images/ten-anh.jpg"
+                                   oninput="onImgUrlInput()"
+                                   class="w-full px-3.5 py-3 rounded-xl bg-slate-950 border border-slate-700 text-xs font-semibold text-white outline-none focus:ring-2 focus:ring-emerald-500">
+                            <div class="rounded-2xl border border-slate-800 bg-slate-950/70 overflow-hidden aspect-[16/10] flex items-center justify-center">
+                                <img id="dish-url-preview" src="" alt="Xem trước link ảnh" class="hidden w-full h-full object-cover" onerror="urlPreviewFail()">
+                                <span id="dish-url-placeholder" class="text-xs text-slate-500 font-semibold">Xem trước ảnh từ đường dẫn</span>
+                            </div>
+                        </div>
+
+                        <!-- Emoji dự phòng -->
+                        <div class="flex items-center gap-2 pt-1">
+                            <label for="dish-emoji" class="text-[11px] font-bold text-slate-400 whitespace-nowrap">Emoji dự phòng:</label>
+                            <input id="dish-emoji" type="text" maxlength="8" placeholder="🍽️"
+                                   class="w-20 px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-sm text-center text-white outline-none focus:ring-2 focus:ring-emerald-500">
+                            <span class="text-[10px] text-slate-500">Hiện khi món không có ảnh</span>
+                        </div>
+                    </div>
+
+                    <!-- Cột phải: Thông tin món & dinh dưỡng -->
+                    <div class="lg:col-span-7 space-y-4">
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            <div class="sm:col-span-2">
+                                <label for="dish-name" class="block text-xs font-extrabold text-slate-300 uppercase mb-1.5">Tên món ăn <span class="text-rose-400">*</span></label>
+                                <input id="dish-name" type="text" required maxlength="120" placeholder="Ví dụ: Cơm Gạo Lứt Ức Gà Sốt Tiêu Đen"
+                                       class="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-sm font-bold text-white outline-none focus:ring-2 focus:ring-emerald-500">
+                            </div>
+                            <div>
+                                <label for="dish-cat" class="block text-xs font-extrabold text-slate-300 uppercase mb-1.5">Danh mục <span class="text-rose-400">*</span></label>
+                                <select id="dish-cat" onchange="syncDefaultEmoji()" class="w-full px-3.5 py-3 rounded-xl bg-slate-950 border border-slate-700 text-sm font-bold text-white outline-none focus:ring-2 focus:ring-emerald-500">
+                                    <option value="main">🍛 Món chính</option>
+                                    <option value="salad">🥗 Salad & Rau</option>
+                                    <option value="breakfast">🍳 Bữa sáng</option>
+                                    <option value="drink">🥤 Đồ uống</option>
+                                    <option value="snack">🍎 Ăn nhẹ</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div>
+                            <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                                <span class="text-xs font-extrabold text-slate-300 uppercase">Giá trị dinh dưỡng (1 phần) <span class="text-rose-400">*</span></span>
+                                <span id="macro-kcal-hint" class="text-[11px] font-bold text-slate-400"></span>
+                            </div>
+                            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                                <div>
+                                    <label for="dish-cals" class="block text-[11px] font-bold text-orange-400 mb-1">Calo (kcal)</label>
+                                    <input id="dish-cals" type="number" inputmode="numeric" required min="0" max="5000" step="1" placeholder="450"
+                                           class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm font-black text-orange-300 outline-none focus:ring-2 focus:ring-emerald-500">
+                                </div>
+                                <div>
+                                    <label for="dish-p" class="block text-[11px] font-bold text-amber-400 mb-1">Đạm - P (g)</label>
+                                    <input id="dish-p" type="number" inputmode="decimal" required min="0" max="500" step="0.1" placeholder="35" oninput="updateMacroHint()"
+                                           class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm font-bold text-white outline-none focus:ring-2 focus:ring-emerald-500">
+                                </div>
+                                <div>
+                                    <label for="dish-c" class="block text-[11px] font-bold text-sky-400 mb-1">Carbs - C (g)</label>
+                                    <input id="dish-c" type="number" inputmode="decimal" required min="0" max="500" step="0.1" placeholder="40" oninput="updateMacroHint()"
+                                           class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm font-bold text-white outline-none focus:ring-2 focus:ring-emerald-500">
+                                </div>
+                                <div>
+                                    <label for="dish-f" class="block text-[11px] font-bold text-rose-400 mb-1">Béo - F (g)</label>
+                                    <input id="dish-f" type="number" inputmode="decimal" required min="0" max="500" step="0.1" placeholder="10" oninput="updateMacroHint()"
+                                           class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm font-bold text-white outline-none focus:ring-2 focus:ring-emerald-500">
+                                </div>
+                            </div>
+                        </div>
+
+                        <label class="inline-flex items-center gap-2.5 cursor-pointer select-none px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 hover:border-lime-500/40 transition">
+                            <input id="dish-veg" type="checkbox" class="w-4 h-4 accent-emerald-500 rounded">
+                            <span class="text-xs font-bold text-lime-300">🌱 Đây là món chay (Vegetarian)</span>
+                        </label>
+
+                        <p id="dish-form-err" class="text-xs text-rose-400 font-bold min-h-[1rem]"></p>
+
+                        <div class="flex flex-wrap gap-2 pt-1">
+                            <button id="dish-submit-btn" type="submit" class="flex-1 sm:flex-none px-6 py-3.5 sm:py-3 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 disabled:cursor-not-allowed text-slate-950 font-black rounded-xl text-xs sm:text-sm transition">
+                                ⬆️ Đăng món lên thực đơn
+                            </button>
+                            <button id="dish-cancel-edit" type="button" onclick="resetDishForm()" class="hidden px-4 py-3.5 sm:py-3 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold rounded-xl text-xs border border-slate-700 transition">
+                                Hủy sửa
+                            </button>
+                            <button id="dish-reset-btn" type="button" onclick="resetDishForm()" class="px-4 py-3.5 sm:py-3 bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold rounded-xl text-xs border border-slate-700 transition">
+                                Làm mới
+                            </button>
+                        </div>
+                    </div>
+                </form>
+            </div>
+
+            <!-- Danh sách món hiện có -->
+            <div class="space-y-3 sm:space-y-4">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div class="flex items-center gap-2">
+                        <h2 class="text-sm sm:text-base font-extrabold text-slate-300">📋 Thực Đơn Hiện Tại</h2>
+                        <span id="dish-count-badge" class="px-3 py-1 bg-slate-800 text-xs font-bold rounded-full text-slate-300">0 món</span>
+                    </div>
+                    <input id="dish-search" type="search" maxlength="60" placeholder="🔍 Tìm món trong thực đơn..." oninput="renderDishes()"
+                           class="w-full sm:w-64 px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-xs font-semibold text-white outline-none focus:ring-2 focus:ring-emerald-500">
+                </div>
+
+                <div id="dish-cat-tabs" class="flex gap-2 overflow-x-auto sm:flex-wrap no-scrollbar -mx-3 px-3 sm:mx-0 sm:px-0"></div>
+
+                <div id="dishes-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4"></div>
+            </div>
+        </section>
     </div>
 
     <audio id="order-sound" src="https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3" preload="auto"></audio>
@@ -75,18 +248,81 @@
         const container = document.getElementById('orders-container');
         const statusEl = document.getElementById('status');
 
+        const DISH_CATS = [
+            { id: 'main', label: '🍛 Món chính', emoji: '🍛' },
+            { id: 'salad', label: '🥗 Salad & Rau', emoji: '🥗' },
+            { id: 'breakfast', label: '🍳 Bữa sáng', emoji: '🍳' },
+            { id: 'drink', label: '🥤 Đồ uống', emoji: '🥤' },
+            { id: 'snack', label: '🍎 Ăn nhẹ', emoji: '🍎' }
+        ];
+        const CAT_MAP = Object.fromEntries(DISH_CATS.map(c => [c.id, c]));
+
+        let activeSection = 'orders';    // 'orders' | 'menu'
         let allOrders = [];
         let currentFilter = 'pending';   // 'pending' | 'completed' | 'all'
         let knownIds = null;             // null = lần tải đầu tiên (không phát chuông)
         let highlightIds = new Set();
         let timer = null;
 
-        // Chống XSS: dữ liệu do khách nhập nên luôn escape trước khi chèn vào HTML
+        // Trạng thái quản lý món
+        let allDishes = [];
+        let dishCatFilter = 'all';
+        let editingDishId = null;
+        let imageMode = 'file';          // 'file' | 'url'
+        let pendingImageData = '';       // data:image/... đã nén sẵn để upload
+        let existingImgUrl = '';         // ảnh hiện tại khi đang sửa món
+        let removeExistingImage = false;
+        let savingDish = false;
+        let confirmDeleteId = null;
+        let confirmDeleteTimer = null;
+
+        // Chống XSS
         function esc(v) {
             return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
         }
 
-        // Đọc ghi chú của khách (object hoặc chuỗi JSON), trả về null nếu không có gì đáng chú ý
+        function safeImgUrl(u) {
+            const s = String(u || '').trim();
+            if (/^https?:\/\//i.test(s) || /^images\/[a-zA-Z0-9._\-/]+$/.test(s)) return s;
+            return '';
+        }
+
+        function showToast(msg, isError = false) {
+            const box = document.getElementById('toast-container');
+            const el = document.createElement('div');
+            el.className = `px-4 py-3 rounded-xl shadow-2xl text-xs font-bold border pointer-events-auto ${
+                isError
+                    ? 'bg-rose-950/95 text-rose-200 border-rose-500/40'
+                    : 'bg-slate-900/95 text-emerald-300 border-emerald-500/40'
+            }`;
+            el.textContent = msg;
+            box.appendChild(el);
+            setTimeout(() => el.remove(), 3200);
+        }
+
+        function switchSection(sec) {
+            activeSection = sec;
+            const isOrders = sec === 'orders';
+            document.getElementById('section-orders').classList.toggle('hidden', !isOrders);
+            document.getElementById('section-menu').classList.toggle('hidden', isOrders);
+            document.getElementById('btn-clear').classList.toggle('hidden', !isOrders);
+
+            const activeCls = 'py-3 px-3 rounded-xl text-xs sm:text-sm font-black transition flex items-center justify-center gap-2 bg-emerald-500 text-slate-950';
+            const idleCls = 'py-3 px-3 rounded-xl text-xs sm:text-sm font-black transition flex items-center justify-center gap-2 text-slate-300 hover:bg-slate-800';
+            document.getElementById('nav-orders').className = isOrders ? activeCls : idleCls;
+            document.getElementById('nav-menu').className = !isOrders ? activeCls : idleCls;
+
+            document.getElementById('nav-orders-badge').className = isOrders
+                ? 'px-2 py-0.5 rounded-full text-[10px] font-black bg-slate-950/20'
+                : 'px-2 py-0.5 rounded-full text-[10px] font-black bg-slate-800 text-slate-300';
+            document.getElementById('nav-menu-badge').className = !isOrders
+                ? 'px-2 py-0.5 rounded-full text-[10px] font-black bg-slate-950/20'
+                : 'px-2 py-0.5 rounded-full text-[10px] font-black bg-slate-800 text-slate-300';
+
+            if (!isOrders && allDishes.length === 0) loadDishes();
+        }
+
+        // ---------- Ghi chú & thứ tự ăn trong đơn hàng ----------
         function parseNotes(o) {
             let n = o.notes;
             if (typeof n === 'string') { try { n = JSON.parse(n); } catch (e) { n = { extra: n }; } }
@@ -100,7 +336,6 @@
             return { spice, hasSpice, allergies, seasoning, extra };
         }
 
-        // Gợi ý thứ tự ăn: rau/salad -> món chính -> ăn nhẹ -> đồ uống (đơn cũ chưa có "cat" thì bỏ qua)
         const EAT_RANK = { salad: 1, main: 2, breakfast: 2, snack: 3, drink: 4 };
         function renderEatOrder(items) {
             const sorted = items
@@ -150,6 +385,7 @@
                 </div>`;
         }
 
+        // ---------- Xác thực quản trị ----------
         let pwMemory = '';
         function getPassword() {
             try { return sessionStorage.getItem('smartnutri_admin_pw') || pwMemory; } catch (e) { return pwMemory; }
@@ -175,6 +411,7 @@
             document.getElementById('login-box').classList.add('hidden');
             knownIds = null;
             loadOrders();
+            loadDishes();
             clearInterval(timer);
             timer = setInterval(loadOrders, POLL_MS);
         }
@@ -201,6 +438,7 @@
             return res.json();
         }
 
+        // ---------- Đơn hàng ----------
         async function loadOrders() {
             try {
                 const orders = await api('GET');
@@ -213,7 +451,10 @@
                     if (fresh.length) {
                         fresh.forEach(o => highlightIds.add(o.id));
                         document.getElementById('order-sound').play().catch(() => {});
-                        if (navigator.vibrate) { try { navigator.vibrate([200, 100, 200]); } catch (e) {} } // rung nhẹ trên điện thoại
+                        if (navigator.vibrate) { try { navigator.vibrate([200, 100, 200]); } catch (e) {} }
+                        if (activeSection !== 'orders') {
+                            showToast(`🔔 Có ${fresh.length} đơn hàng mới!`);
+                        }
                     }
                 }
                 knownIds = ids;
@@ -249,6 +490,7 @@
                         : 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
                 }">${label}</button>`).join('');
             document.getElementById('order-count-badge').textContent = `${pending} chờ / ${allOrders.length} tổng`;
+            document.getElementById('nav-orders-badge').textContent = pending > 0 ? `${pending} chờ` : `${allOrders.length}`;
         }
 
         function renderOrders() {
@@ -389,7 +631,436 @@
             }
         }
 
+        // ==================== QUẢN LÝ & UPLOAD MÓN ĂN ====================
+        function setImageMode(mode) {
+            imageMode = mode;
+            const isFile = mode === 'file';
+            document.getElementById('img-file-wrap').classList.toggle('hidden', !isFile);
+            document.getElementById('img-url-wrap').classList.toggle('hidden', isFile);
+            document.getElementById('img-mode-file').className = isFile ? 'px-2.5 py-1 rounded-md bg-emerald-500 text-slate-950' : 'px-2.5 py-1 rounded-md text-slate-400 hover:text-white';
+            document.getElementById('img-mode-url').className = !isFile ? 'px-2.5 py-1 rounded-md bg-emerald-500 text-slate-950' : 'px-2.5 py-1 rounded-md text-slate-400 hover:text-white';
+        }
+
+        function setFilePreview(src, infoText) {
+            const img = document.getElementById('dish-preview-img');
+            const ph = document.getElementById('dish-preview-placeholder');
+            const btn = document.getElementById('btn-clear-img');
+            const info = document.getElementById('dish-file-info');
+            if (src) {
+                img.src = src;
+                img.classList.remove('hidden');
+                ph.classList.add('hidden');
+                btn.classList.remove('hidden');
+            } else {
+                img.src = '';
+                img.classList.add('hidden');
+                ph.classList.remove('hidden');
+                btn.classList.add('hidden');
+            }
+            info.textContent = infoText || 'Chưa chọn ảnh';
+        }
+
+        function clearDishImage() {
+            pendingImageData = '';
+            document.getElementById('dish-file').value = '';
+            if (editingDishId && existingImgUrl) {
+                removeExistingImage = true;
+                setFilePreview('', 'Đã gỡ ảnh (sẽ dùng emoji dự phòng khi lưu)');
+            } else {
+                setFilePreview('', 'Chưa chọn ảnh');
+            }
+        }
+
+        function onImgUrlInput() {
+            const raw = document.getElementById('dish-img-url').value.trim();
+            const img = document.getElementById('dish-url-preview');
+            const ph = document.getElementById('dish-url-placeholder');
+            const ok = safeImgUrl(raw);
+            if (ok) {
+                img.src = ok;
+                img.classList.remove('hidden');
+                ph.classList.add('hidden');
+            } else {
+                img.src = '';
+                img.classList.add('hidden');
+                ph.textContent = raw ? 'Link ảnh phải bắt đầu bằng https://, http:// hoặc images/...' : 'Xem trước ảnh từ đường dẫn';
+                ph.classList.remove('hidden');
+            }
+        }
+        function urlPreviewFail() {
+            const img = document.getElementById('dish-url-preview');
+            const ph = document.getElementById('dish-url-placeholder');
+            img.classList.add('hidden');
+            ph.textContent = 'Không tải được ảnh từ đường dẫn này';
+            ph.classList.remove('hidden');
+        }
+
+        // Nén & thu nhỏ ảnh trên trình duyệt (tối đa 960px) giúp upload nhanh cả trên mạng di động
+        function compressImageFile(file) {
+            return new Promise((resolve, reject) => {
+                if (!file.type.startsWith('image/')) return reject(new Error('Vui lòng chọn file ảnh (JPG, PNG, WebP, GIF).'));
+                if (file.size > 15 * 1024 * 1024) return reject(new Error('Ảnh gốc quá lớn (tối đa 15MB).'));
+
+                // GIF giữ nguyên nếu nhỏ hơn 4MB để không mất hiệu ứng động
+                if (file.type === 'image/gif') {
+                    if (file.size > 4.5 * 1024 * 1024) return reject(new Error('Ảnh GIF tối đa 4.5MB.'));
+                    const reader = new FileReader();
+                    reader.onload = () => resolve({ dataUrl: reader.result, sizeKB: Math.round(file.size / 1024) });
+                    reader.onerror = () => reject(new Error('Không đọc được file ảnh.'));
+                    reader.readAsDataURL(file);
+                    return;
+                }
+
+                const url = URL.createObjectURL(file);
+                const img = new Image();
+                img.onload = () => {
+                    URL.revokeObjectURL(url);
+                    const MAX = 960;
+                    let w = img.naturalWidth || img.width;
+                    let h = img.naturalHeight || img.height;
+                    if (!w || !h) return reject(new Error('File ảnh bị lỗi.'));
+                    if (w > MAX || h > MAX) {
+                        const scale = Math.min(MAX / w, MAX / h);
+                        w = Math.round(w * scale);
+                        h = Math.round(h * scale);
+                    }
+                    const canvas = document.createElement('canvas');
+                    canvas.width = w;
+                    canvas.height = h;
+                    const ctx = canvas.getContext('2d');
+                    const isPng = file.type === 'image/png';
+                    if (!isPng) {
+                        ctx.fillStyle = '#ffffff';
+                        ctx.fillRect(0, 0, w, h);
+                    }
+                    ctx.drawImage(img, 0, 0, w, h);
+
+                    let mime = isPng && file.size < 800 * 1024 ? 'image/png' : 'image/jpeg';
+                    let dataUrl = canvas.toDataURL(mime, 0.84);
+                    // Nếu PNG sau vẽ vẫn quá lớn (> 1.5MB), chuyển sang JPEG cho nhẹ
+                    if (mime === 'image/png' && dataUrl.length > 2 * 1024 * 1024) {
+                        ctx.fillStyle = '#ffffff';
+                        ctx.globalCompositeOperation = 'destination-over';
+                        ctx.fillRect(0, 0, w, h);
+                        dataUrl = canvas.toDataURL('image/jpeg', 0.84);
+                    }
+                    const approxKB = Math.round((dataUrl.length * 3 / 4) / 1024);
+                    if (approxKB > 4800) return reject(new Error('Ảnh sau nén vẫn vượt 5MB, hãy chọn ảnh nhẹ hơn.'));
+                    resolve({ dataUrl, sizeKB: approxKB, w, h });
+                };
+                img.onerror = () => {
+                    URL.revokeObjectURL(url);
+                    reject(new Error('Không thể đọc ảnh này. Hãy thử ảnh JPG/PNG khác.'));
+                };
+                img.src = url;
+            });
+        }
+
+        async function processPickedFile(file) {
+            if (!file) return;
+            const errEl = document.getElementById('dish-form-err');
+            errEl.textContent = '';
+            try {
+                setFilePreview('', '⏳ Đang tối ưu ảnh...');
+                const res = await compressImageFile(file);
+                pendingImageData = res.dataUrl;
+                removeExistingImage = false;
+                setFilePreview(res.dataUrl, `✅ ${file.name} (~${res.sizeKB} KB${res.w ? `, ${res.w}×${res.h}` : ''})`);
+            } catch (err) {
+                pendingImageData = '';
+                setFilePreview(existingImgUrl && !removeExistingImage ? existingImgUrl : '', 'Chưa chọn ảnh mới');
+                errEl.textContent = err.message;
+            }
+        }
+
+        function handleFileSelect(e) {
+            const file = e.target.files && e.target.files[0];
+            if (file) processPickedFile(file);
+        }
+
+        // Kéo thả ảnh trực tiếp vào khung
+        (function initDropzone() {
+            const dz = document.getElementById('img-dropzone');
+            ['dragenter', 'dragover'].forEach(ev => dz.addEventListener(ev, e => {
+                e.preventDefault(); e.stopPropagation(); dz.classList.add('drop-active');
+            }));
+            ['dragleave', 'drop'].forEach(ev => dz.addEventListener(ev, e => {
+                e.preventDefault(); e.stopPropagation(); dz.classList.remove('drop-active');
+            }));
+            dz.addEventListener('drop', e => {
+                const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+                if (file) processPickedFile(file);
+            });
+        })();
+
+        function syncDefaultEmoji() {
+            const cat = document.getElementById('dish-cat').value;
+            const el = document.getElementById('dish-emoji');
+            el.placeholder = (CAT_MAP[cat] && CAT_MAP[cat].emoji) || '🍽️';
+        }
+
+        function updateMacroHint() {
+            const p = parseFloat(document.getElementById('dish-p').value) || 0;
+            const c = parseFloat(document.getElementById('dish-c').value) || 0;
+            const f = parseFloat(document.getElementById('dish-f').value) || 0;
+            const hint = document.getElementById('macro-kcal-hint');
+            if (p === 0 && c === 0 && f === 0) {
+                hint.innerHTML = '';
+                return;
+            }
+            const est = Math.round(p * 4 + c * 4 + f * 9);
+            hint.innerHTML = `Ước tính từ P/C/F: <span class="text-orange-400">${est} kcal</span> <button type="button" onclick="applyEstimatedCals(${est})" class="ml-1 px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-emerald-400 border border-slate-700 text-[10px] font-extrabold">Điền calo</button>`;
+        }
+
+        function applyEstimatedCals(val) {
+            document.getElementById('dish-cals').value = val;
+        }
+
+        function resetDishForm() {
+            editingDishId = null;
+            pendingImageData = '';
+            existingImgUrl = '';
+            removeExistingImage = false;
+            document.getElementById('dish-form').reset();
+            document.getElementById('dish-file').value = '';
+            document.getElementById('dish-img-url').value = '';
+            document.getElementById('dish-form-err').textContent = '';
+            document.getElementById('macro-kcal-hint').innerHTML = '';
+            document.getElementById('dish-form-title').textContent = '⬆️ Upload Món Mới Lên Thực Đơn';
+            document.getElementById('dish-form-sub').textContent = 'Món mới sẽ hiển thị ngay trên trang thực đơn của khách hàng.';
+            document.getElementById('dish-edit-badge').classList.add('hidden');
+            document.getElementById('dish-submit-btn').textContent = '⬆️ Đăng món lên thực đơn';
+            document.getElementById('dish-cancel-edit').classList.add('hidden');
+            setImageMode('file');
+            setFilePreview('', 'Chưa chọn ảnh');
+            onImgUrlInput();
+            syncDefaultEmoji();
+        }
+
+        function startEditDish(id) {
+            const d = allDishes.find(x => x.id === id);
+            if (!d) return;
+            editingDishId = d.id;
+            pendingImageData = '';
+            existingImgUrl = d.img || '';
+            removeExistingImage = false;
+
+            document.getElementById('dish-name').value = d.name;
+            document.getElementById('dish-cat').value = d.cat;
+            document.getElementById('dish-cals').value = d.cals;
+            document.getElementById('dish-p').value = d.p;
+            document.getElementById('dish-c').value = d.c;
+            document.getElementById('dish-f').value = d.f;
+            document.getElementById('dish-veg').checked = !!d.veg;
+            document.getElementById('dish-emoji').value = d.emoji || '';
+            document.getElementById('dish-file').value = '';
+            document.getElementById('dish-img-url').value = d.img || '';
+            document.getElementById('dish-form-err').textContent = '';
+
+            document.getElementById('dish-form-title').textContent = '✏️ Chỉnh Sửa Món Ăn';
+            document.getElementById('dish-form-sub').textContent = `Đang sửa "${d.name}" — chọn ảnh mới nếu muốn thay đổi ảnh.`;
+            document.getElementById('dish-edit-badge').classList.remove('hidden');
+            document.getElementById('dish-submit-btn').textContent = '💾 Lưu thay đổi';
+            document.getElementById('dish-cancel-edit').classList.remove('hidden');
+
+            setImageMode('file');
+            setFilePreview(safeImgUrl(d.img), d.img ? 'Đang dùng ảnh hiện tại (bấm vào ảnh để đổi)' : 'Món chưa có ảnh');
+            onImgUrlInput();
+            syncDefaultEmoji();
+            updateMacroHint();
+
+            document.getElementById('dish-form-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+
+        async function loadDishes() {
+            try {
+                const res = await api('GET', '/api/admin/dishes');
+                allDishes = Array.isArray(res.dishes) ? res.dishes : [];
+                renderDishes();
+            } catch (err) {
+                if (err.message === 'NEED_LOGIN' || err.message.includes('mật khẩu')) return showLogin(err.message);
+                showToast('Không tải được thực đơn: ' + err.message, true);
+            }
+        }
+
+        function setDishCatFilter(cat) {
+            dishCatFilter = cat;
+            renderDishes();
+        }
+
+        function dishImgFail(el) {
+            const span = document.createElement('span');
+            span.className = 'text-4xl';
+            span.textContent = el.dataset.emoji || '🍽️';
+            el.replaceWith(span);
+        }
+
+        function renderDishes() {
+            document.getElementById('nav-menu-badge').textContent = `${allDishes.length} món`;
+
+            const counts = { all: allDishes.length };
+            for (const d of allDishes) counts[d.cat] = (counts[d.cat] || 0) + 1;
+
+            const catTabs = [{ id: 'all', label: `Tất cả (${counts.all})` }, ...DISH_CATS.map(c => ({ id: c.id, label: `${c.label} (${counts[c.id] || 0})` }))];
+            document.getElementById('dish-cat-tabs').innerHTML = catTabs.map(t => `
+                <button onclick="setDishCatFilter('${t.id}')" class="shrink-0 whitespace-nowrap px-3.5 py-2.5 sm:py-2 rounded-xl text-xs font-bold border transition ${
+                    dishCatFilter === t.id
+                        ? 'bg-emerald-500 text-slate-950 border-emerald-500'
+                        : 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
+                }">${t.label}</button>`).join('');
+
+            const q = (document.getElementById('dish-search').value || '').trim().toLowerCase();
+            const list = allDishes.filter(d =>
+                (dishCatFilter === 'all' || d.cat === dishCatFilter) &&
+                (!q || d.name.toLowerCase().includes(q))
+            );
+
+            document.getElementById('dish-count-badge').textContent = `${list.length} / ${allDishes.length} món`;
+            const grid = document.getElementById('dishes-grid');
+
+            if (list.length === 0) {
+                grid.innerHTML = `
+                    <div class="col-span-full text-center py-12 border-2 border-dashed border-slate-800 rounded-3xl text-slate-500 px-4">
+                        <p class="text-sm font-bold">Không tìm thấy món ăn nào.</p>
+                        <p class="text-xs mt-1">Hãy thêm món mới bằng biểu mẫu ở trên.</p>
+                    </div>`;
+                return;
+            }
+
+            grid.innerHTML = list.map(d => {
+                const catInfo = CAT_MAP[d.cat] || { label: d.cat, emoji: '🍽️' };
+                const emoji = d.emoji || catInfo.emoji || '🍽️';
+                const imgSrc = safeImgUrl(d.img);
+                const isConfirmDel = confirmDeleteId === d.id;
+                const isEditing = editingDishId === d.id;
+                return `
+                    <div class="bg-slate-900 border ${isEditing ? 'border-amber-400 ring-1 ring-amber-400/50' : 'border-slate-800'} rounded-2xl overflow-hidden flex flex-col justify-between p-3.5 transition">
+                        <div>
+                            <div class="relative h-36 w-full rounded-xl overflow-hidden bg-slate-950 border border-slate-800 flex items-center justify-center mb-3">
+                                ${imgSrc
+                                    ? `<img src="${esc(imgSrc)}" alt="${esc(d.name)}" loading="lazy" class="w-full h-full object-cover" data-emoji="${esc(emoji)}" onerror="dishImgFail(this)">`
+                                    : `<span class="text-4xl">${esc(emoji)}</span>`}
+                                <span class="absolute bottom-2 right-2 px-2.5 py-0.5 rounded-lg bg-orange-500 text-slate-950 text-[11px] font-black shadow">${Number(d.cals)} kcal</span>
+                                <span class="absolute top-2 left-2 px-2 py-0.5 rounded-lg bg-slate-950/80 backdrop-blur text-slate-200 text-[10px] font-bold border border-slate-700/80">${esc(catInfo.label)}</span>
+                            </div>
+                            <h3 class="text-sm font-extrabold text-white leading-snug break-words mb-1">${esc(d.name)}</h3>
+                            <p class="text-[11px] font-bold text-slate-400 mb-2">
+                                P <span class="text-amber-300">${Number(d.p)}g</span> ·
+                                C <span class="text-sky-300">${Number(d.c)}g</span> ·
+                                F <span class="text-rose-300">${Number(d.f)}g</span>
+                            </p>
+                            <div class="flex flex-wrap gap-1 mb-3">
+                                ${d.veg ? '<span class="px-2 py-0.5 rounded-full bg-lime-500/20 text-lime-300 border border-lime-500/30 text-[10px] font-bold">🌱 Món chay</span>' : ''}
+                                ${Number(d.p) >= 30 ? '<span class="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[10px] font-bold">💪 Giàu đạm</span>' : ''}
+                                ${Number(d.cals) <= 350 ? '<span class="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold">🔥 Ít calo</span>' : ''}
+                            </div>
+                        </div>
+                        <div class="flex gap-2 pt-2 border-t border-slate-800/80">
+                            <button onclick="startEditDish('${esc(d.id)}')" class="flex-1 py-2.5 sm:py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold border border-slate-700 transition">
+                                ✏️ Sửa
+                            </button>
+                            <button onclick="deleteDish('${esc(d.id)}')" class="flex-1 py-2.5 sm:py-2 rounded-xl text-xs font-bold border transition ${
+                                isConfirmDel
+                                    ? 'bg-rose-600 text-white border-rose-500'
+                                    : 'bg-rose-600/15 hover:bg-rose-600/25 text-rose-400 border-rose-500/30'
+                            }">
+                                ${isConfirmDel ? '⚠️ Bấm lại để xóa' : '🗑️ Xóa'}
+                            </button>
+                        </div>
+                    </div>`;
+            }).join('');
+        }
+
+        async function submitDishForm(e) {
+            e.preventDefault();
+            if (savingDish) return;
+
+            const errEl = document.getElementById('dish-form-err');
+            const btn = document.getElementById('dish-submit-btn');
+            errEl.textContent = '';
+
+            const payload = {
+                name: document.getElementById('dish-name').value.trim(),
+                cat: document.getElementById('dish-cat').value,
+                cals: Number(document.getElementById('dish-cals').value),
+                p: Number(document.getElementById('dish-p').value),
+                c: Number(document.getElementById('dish-c').value),
+                f: Number(document.getElementById('dish-f').value),
+                veg: document.getElementById('dish-veg').checked,
+                emoji: document.getElementById('dish-emoji').value.trim()
+            };
+
+            if (!payload.name) { errEl.textContent = 'Vui lòng nhập tên món ăn.'; return; }
+
+            if (imageMode === 'file') {
+                if (pendingImageData) payload.imageData = pendingImageData;
+                else if (removeExistingImage) payload.removeImage = true;
+            } else {
+                const rawUrl = document.getElementById('dish-img-url').value.trim();
+                if (rawUrl && !safeImgUrl(rawUrl)) {
+                    errEl.textContent = 'Link ảnh chỉ chấp nhận https://, http:// hoặc images/...';
+                    return;
+                }
+                payload.img = rawUrl;
+            }
+
+            savingDish = true;
+            btn.disabled = true;
+            btn.textContent = editingDishId ? '⏳ Đang lưu thay đổi...' : '⏳ Đang tải món lên...';
+
+            try {
+                if (editingDishId) {
+                    const res = await api('PATCH', '/api/admin/dishes/' + encodeURIComponent(editingDishId), payload);
+                    const idx = allDishes.findIndex(x => x.id === editingDishId);
+                    if (idx !== -1) allDishes[idx] = res.dish;
+                    showToast(`✅ Đã cập nhật món "${res.dish.name}"!`);
+                } else {
+                    const res = await api('POST', '/api/admin/dishes', payload);
+                    allDishes.unshift(res.dish);
+                    showToast(`✅ Đã đăng món "${res.dish.name}" lên thực đơn!`);
+                }
+                resetDishForm();
+                renderDishes();
+            } catch (err) {
+                if (err.message === 'NEED_LOGIN' || err.message.includes('mật khẩu')) return showLogin(err.message);
+                errEl.textContent = err.message;
+            } finally {
+                savingDish = false;
+                btn.disabled = false;
+                btn.textContent = editingDishId ? '💾 Lưu thay đổi' : '⬆️ Đăng món lên thực đơn';
+            }
+        }
+
+        async function deleteDish(id) {
+            if (confirmDeleteId !== id) {
+                confirmDeleteId = id;
+                renderDishes();
+                clearTimeout(confirmDeleteTimer);
+                confirmDeleteTimer = setTimeout(() => {
+                    confirmDeleteId = null;
+                    renderDishes();
+                }, 4000);
+                return;
+            }
+            clearTimeout(confirmDeleteTimer);
+            confirmDeleteId = null;
+            const target = allDishes.find(x => x.id === id);
+            try {
+                await api('DELETE', '/api/admin/dishes/' + encodeURIComponent(id));
+                allDishes = allDishes.filter(x => x.id !== id);
+                if (editingDishId === id) resetDishForm();
+                renderDishes();
+                showToast(`🗑️ Đã xóa món "${target ? target.name : id}".`);
+            } catch (err) {
+                if (err.message === 'NEED_LOGIN' || err.message.includes('mật khẩu')) return showLogin(err.message);
+                showToast('Không xóa được món: ' + err.message, true);
+            }
+        }
+
+        // Khởi tạo
+        syncDefaultEmoji();
         loadOrders();
+        if (getPassword()) loadDishes();
         timer = setInterval(loadOrders, POLL_MS);
     </script>
 <script>

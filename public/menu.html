@@ -220,11 +220,8 @@
             { id: 'snack', label: '🍎 Ăn nhẹ' }
         ];
 
-        // Mỗi món có emoji dự phòng. Thêm ảnh bằng cách khai báo img, ví dụ:
-        //   img: 'https://.../anh.jpg'   (link ảnh trên mạng)
-        //   img: 'images/com-ga.jpg'     (file ảnh đặt trong thư mục public/images/)
-        // Không có img, hoặc ảnh lỗi/không tải được thì tự dùng lại emoji.
-        const DISHES = [
+        // Danh sách món dự phòng khi mất mạng; khi mở trang sẽ tự tải danh sách mới nhất từ /api/dishes.
+        const DEFAULT_DISHES = [
             // Món chính
             { id: '1',   cat: 'main', img: 'images/gao-lut-uc-ga.jpg', name: 'Cơm Gạo Lứt Ức Gà Áp Chảo',        cals: 450, p: 38, c: 45, f: 8 },
             { id: '3',   cat: 'main', img: 'images/ca-hoi-nuong-mang-tay.jpg', name: 'Cá Hồi Nướng Măng Tây',            cals: 520, p: 35, c: 30, f: 22 },
@@ -262,13 +259,29 @@
             { id: 'n04', cat: 'snack', img: 'images/trung-luoc.jpg', name: 'Trứng Luộc (2 quả)',                    cals: 140, p: 12, c: 1,  f: 10, veg: true },
             { id: 'n05', cat: 'snack', img: 'images/sua-chua-trai-cay-tuoi.jpg', name: 'Sữa Chua Trái Cây Tươi',                cals: 150, p: 7,  c: 24, f: 3,  veg: true }
         ];
-        const BY_ID = Object.fromEntries(DISHES.map(d => [d.id, d]));
+        let DISHES = DEFAULT_DISHES.slice();
+        let BY_ID = Object.fromEntries(DISHES.map(d => [d.id, d]));
+
+        function setDishesList(list) {
+            DISHES = Array.isArray(list) && list.length ? list : DEFAULT_DISHES.slice();
+            BY_ID = Object.fromEntries(DISHES.map(d => [d.id, d]));
+        }
+
+        function esc(v) {
+            return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        }
+        function safeImgUrl(u) {
+            const s = String(u || '').trim();
+            if (/^https?:\/\//i.test(s) || /^images\/[a-zA-Z0-9._\-/]+$/.test(s)) return s;
+            return '';
+        }
 
         // Trả về thẻ <img> nếu món có ảnh, nếu không thì emoji. Ảnh lỗi sẽ được thay lại bằng emoji.
         function media(d, imgClass, fallbackClass) {
             const emoji = d.emoji || '🍽️'; // emoji là tùy chọn
-            if (!d.img) return `<span class="${fallbackClass}">${emoji}</span>`;
-            return `<img src="${d.img}" alt="${d.name}" loading="lazy" class="${imgClass}" data-emoji="${emoji}" data-fb="${fallbackClass}" onerror="imgFail(this)">`;
+            const src = safeImgUrl(d.img);
+            if (!src) return `<span class="${fallbackClass}">${esc(emoji)}</span>`;
+            return `<img src="${esc(src)}" alt="${esc(d.name)}" loading="lazy" class="${imgClass}" data-emoji="${esc(emoji)}" data-fb="${fallbackClass}" onerror="imgFail(this)">`;
         }
         function imgFail(el) {
             const span = document.createElement('span');
@@ -287,17 +300,20 @@
         if (!profile || typeof profile !== 'object' || !profile.targetCalories) profile = null;
 
         let cart = {}; // id -> qty
-        try {
-            const saved = JSON.parse(lsGet(K_CART) || '{}');
-            for (const id in saved) {
-                const q = Number(saved[id]);
-                if (BY_ID[id] && Number.isInteger(q) && q > 0 && q <= 99) cart[id] = q;
-            }
-        } catch (e) {}
+        function loadCartFromStorage() {
+            cart = {};
+            try {
+                const saved = JSON.parse(lsGet(K_CART) || '{}');
+                for (const id in saved) {
+                    const q = Number(saved[id]);
+                    if (BY_ID[id] && Number.isInteger(q) && q > 0 && q <= 99) cart[id] = q;
+                }
+            } catch (e) {}
+        }
         function persistCart() {
             lsSet(K_CART, JSON.stringify(cart));
             // Bản đầy đủ tên + calo để trang chính gửi cho AI nhận xét
-            lsSet('smartnutri_cart_items', JSON.stringify(Object.entries(cart).map(([id, qty]) =>
+            lsSet('smartnutri_cart_items', JSON.stringify(Object.entries(cart).filter(([id]) => BY_ID[id]).map(([id, qty]) =>
                 ({ name: BY_ID[id].name, cals: BY_ID[id].cals, qty }))));
         }
 
@@ -396,19 +412,19 @@
                     <div>
                         <div class="relative h-28 sm:h-36 w-full overflow-hidden rounded-xl sm:rounded-2xl bg-gradient-to-br from-food-50 to-food-100 flex items-center justify-center mb-2.5 sm:mb-3">
                             ${media(d, 'w-full h-full object-cover', 'text-5xl sm:text-6xl')}
-                            <span class="absolute bottom-1.5 right-1.5 sm:bottom-2 sm:right-2 bg-food-600 text-white text-[10px] sm:text-xs font-black px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg sm:rounded-xl shadow-md">${d.cals} kcal</span>
+                            <span class="absolute bottom-1.5 right-1.5 sm:bottom-2 sm:right-2 bg-food-600 text-white text-[10px] sm:text-xs font-black px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg sm:rounded-xl shadow-md">${Number(d.cals)} kcal</span>
                         </div>
-                        <h4 class="font-extrabold text-slate-900 text-[13px] sm:text-sm leading-snug mb-1">${d.name}</h4>
-                        <p class="text-[10px] sm:text-[11px] font-bold text-slate-500 mb-2">P ${d.p}g · C ${d.c}g · F ${d.f}g</p>
+                        <h4 class="font-extrabold text-slate-900 text-[13px] sm:text-sm leading-snug mb-1">${esc(d.name)}</h4>
+                        <p class="text-[10px] sm:text-[11px] font-bold text-slate-500 mb-2">P ${Number(d.p)}g · C ${Number(d.c)}g · F ${Number(d.f)}g</p>
                         <div class="flex flex-wrap gap-1 mb-2.5 sm:mb-3 text-[9px] sm:text-[10px] font-extrabold [&>span]:px-1.5 sm:[&>span]:px-2 [&>span]:py-0.5 [&>span]:rounded-full">${badges}</div>
                     </div>
                     ${qty === 0 ? `
-                        <button onclick="changeQty('${d.id}', 1)" class="w-full py-3 sm:py-2.5 bg-food-50 hover:bg-food-100 active:bg-food-100 text-food-700 font-extrabold text-xs rounded-xl transition border border-food-200">+ Thêm</button>
+                        <button onclick="changeQty('${esc(d.id)}', 1)" class="w-full py-3 sm:py-2.5 bg-food-50 hover:bg-food-100 active:bg-food-100 text-food-700 font-extrabold text-xs rounded-xl transition border border-food-200">+ Thêm</button>
                     ` : `
                         <div class="flex items-center justify-between bg-food-600 text-white rounded-xl px-1.5 py-1.5">
-                            <button onclick="changeQty('${d.id}', -1)" class="w-10 h-9 sm:w-8 sm:h-8 rounded-lg bg-white/20 hover:bg-white/30 font-black">−</button>
+                            <button onclick="changeQty('${esc(d.id)}', -1)" class="w-10 h-9 sm:w-8 sm:h-8 rounded-lg bg-white/20 hover:bg-white/30 font-black">−</button>
                             <span class="text-sm font-black">${qty}</span>
-                            <button onclick="changeQty('${d.id}', 1)" class="w-10 h-9 sm:w-8 sm:h-8 rounded-lg bg-white/20 hover:bg-white/30 font-black">+</button>
+                            <button onclick="changeQty('${esc(d.id)}', 1)" class="w-10 h-9 sm:w-8 sm:h-8 rounded-lg bg-white/20 hover:bg-white/30 font-black">+</button>
                         </div>
                     `}
                 </div>`;
@@ -444,7 +460,7 @@
                     <li>
                         <div class="flex items-start gap-2 text-[11px] font-bold text-emerald-900">
                             <span class="w-4 h-4 shrink-0 rounded-full bg-emerald-600 text-white text-[10px] font-black flex items-center justify-center mt-px">${i + 1}</span>
-                            <span>${d.name} <span class="text-emerald-600">x${d.qty}</span>${i === 0 ? ' <span class="px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[9px] font-black">Ăn đầu tiên</span>' : ''}</span>
+                            <span>${esc(d.name)} <span class="text-emerald-600">x${d.qty}</span>${i === 0 ? ' <span class="px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[9px] font-black">Ăn đầu tiên</span>' : ''}</span>
                         </div>
                         ${hint}
                     </li>`;
@@ -496,14 +512,14 @@
                         <div class="flex items-center gap-2.5 min-w-0">
                             <div class="w-11 h-11 rounded-xl overflow-hidden bg-food-50 flex items-center justify-center shrink-0">${media(d, 'w-full h-full object-cover', 'text-2xl')}</div>
                             <div class="min-w-0">
-                                <h5 class="text-xs font-extrabold text-slate-900 truncate">${d.name}</h5>
+                                <h5 class="text-xs font-extrabold text-slate-900 truncate">${esc(d.name)}</h5>
                                 <span class="text-[11px] text-food-600 font-bold">${(d.cals * q).toLocaleString()} kcal</span>
                             </div>
                         </div>
                         <div class="flex items-center gap-1.5 shrink-0">
-                            <button onclick="changeQty('${id}', -1)" class="w-9 h-9 sm:w-7 sm:h-7 rounded-lg bg-white border border-slate-200 font-bold text-sm sm:text-xs hover:bg-slate-100">-</button>
+                            <button onclick="changeQty('${esc(id)}', -1)" class="w-9 h-9 sm:w-7 sm:h-7 rounded-lg bg-white border border-slate-200 font-bold text-sm sm:text-xs hover:bg-slate-100">-</button>
                             <span class="text-xs font-extrabold w-5 text-center">${q}</span>
-                            <button onclick="changeQty('${id}', 1)" class="w-9 h-9 sm:w-7 sm:h-7 rounded-lg bg-white border border-slate-200 font-bold text-sm sm:text-xs hover:bg-slate-100">+</button>
+                            <button onclick="changeQty('${esc(id)}', 1)" class="w-9 h-9 sm:w-7 sm:h-7 rounded-lg bg-white border border-slate-200 font-bold text-sm sm:text-xs hover:bg-slate-100">+</button>
                         </div>
                     </div>`;
                 }).join('');
@@ -564,8 +580,9 @@
             const meal = perMeal() || 1;
             const bmi = Number(profile.bmi) || 22;
             const ratio = d.cals / meal;
-            const pd = (d.p * 4) / d.cals;
-            const fp = (d.f * 9) / d.cals;
+            const calBase = d.cals > 0 ? d.cals : 1;
+            const pd = (d.p * 4) / calBase;
+            const fp = (d.f * 9) / calBase;
             const why = [];
 
             const pdPts = 35 * Math.min(1, pd / r.pd);
@@ -636,12 +653,12 @@
                 <div class="w-36 sm:w-40 shrink-0 snap-start bg-white rounded-2xl border border-slate-200 p-2.5 flex flex-col justify-between">
                     <div>
                         <div class="h-20 w-full rounded-xl overflow-hidden bg-gradient-to-br from-food-50 to-food-100 flex items-center justify-center mb-2">${media(d, 'w-full h-full object-cover', 'text-4xl')}</div>
-                        <h5 class="text-[11px] font-extrabold text-slate-900 leading-snug mb-0.5">${d.name}</h5>
-                        <p class="text-[10px] font-bold text-slate-500">${d.cals} kcal · P ${d.p}g</p>
-                        <p class="text-[10px] font-bold text-food-600">${sub}</p>
+                        <h5 class="text-[11px] font-extrabold text-slate-900 leading-snug mb-0.5">${esc(d.name)}</h5>
+                        <p class="text-[10px] font-bold text-slate-500">${Number(d.cals)} kcal · P ${Number(d.p)}g</p>
+                        <p class="text-[10px] font-bold text-food-600">${esc(sub)}</p>
                         ${fits ? '<span class="inline-block mt-1 px-1.5 py-0.5 rounded-full bg-food-100 text-food-700 text-[9px] font-extrabold">Hợp 1 bữa</span>' : ''}
                     </div>
-                    <button onclick="changeQty('${d.id}', 1)" class="mt-2 w-full py-2.5 sm:py-1.5 bg-food-50 hover:bg-food-100 text-food-700 font-extrabold text-[11px] rounded-lg transition border border-food-200">+ Thêm</button>
+                    <button onclick="changeQty('${esc(d.id)}', 1)" class="mt-2 w-full py-2.5 sm:py-1.5 bg-food-50 hover:bg-food-100 text-food-700 font-extrabold text-[11px] rounded-lg transition border border-food-200">+ Thêm</button>
                 </div>`;
         }
 
@@ -671,7 +688,7 @@
                     <div class="p-3.5 rounded-2xl bg-slate-900 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div class="min-w-0">
                             <p class="text-xs font-extrabold">🔁 Đặt lại đơn gần nhất của bạn</p>
-                            <p class="text-[11px] text-slate-300 mt-0.5">${last.map(i => `${BY_ID[i.id].name} x${Number(i.qty)}`).join(', ')}</p>
+                            <p class="text-[11px] text-slate-300 mt-0.5">${last.map(i => `${esc(BY_ID[i.id].name)} x${Number(i.qty)}`).join(', ')}</p>
                         </div>
                         <button onclick="reorderLast()" class="w-full sm:w-auto px-4 py-3 sm:py-2.5 bg-food-600 hover:bg-food-700 text-white font-extrabold text-xs rounded-xl transition whitespace-nowrap">Thêm cả đơn vào khay</button>
                     </div>`;
@@ -878,13 +895,28 @@
         document.getElementById('thanks-modal').addEventListener('click', e => { if (e.target.id === 'thanks-modal') closeThanks(); });
         document.addEventListener('keydown', e => { if (e.key === 'Escape') closeThanks(); });
 
+        async function loadDishes() {
+            try {
+                const res = await fetch('/api/dishes');
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data && Array.isArray(data.dishes) && data.dishes.length) {
+                        setDishesList(data.dishes);
+                    }
+                }
+            } catch (e) {}
+        }
+
         initNotes();
         renderBanner();
-        renderFit();
         renderFilters();
-        renderMenu();
-        renderCart();
-        initAccount().finally(loadSuggestions); // chờ biết đã đăng nhập hay chưa rồi mới lấy gợi ý
+        loadDishes().finally(() => {
+            loadCartFromStorage();
+            renderFit();
+            renderMenu();
+            renderCart();
+            initAccount().finally(loadSuggestions); // chờ biết đã đăng nhập hay chưa rồi mới lấy gợi ý
+        });
     </script>
 <script>
     if ('serviceWorker' in navigator) {

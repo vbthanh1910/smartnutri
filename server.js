@@ -2,10 +2,12 @@ require('dotenv').config();
 // Ưu tiên IPv4: tránh bị treo khi mạng có IPv6 nhưng không kết nối được (hay gặp trên Windows)
 require('dns').setDefaultResultOrder('ipv4first');
 const express = require('express');
+const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { promisify } = require('util');
 const { createClient } = require('@supabase/supabase-js');
+const { CATEGORIES: DISH_CATEGORIES, DEFAULT_DISHES } = require('./default-dishes');
 
 const scrypt = promisify(crypto.scrypt);
 
@@ -26,7 +28,13 @@ const { SUPABASE_URL, SUPABASE_SECRET_KEY, ADMIN_PASSWORD } = process.env;
 const supabase = createClient(SUPABASE_URL.trim(), SUPABASE_SECRET_KEY.trim());
 
 app.set('trust proxy', 1); // cần khi chạy sau proxy của Render
-app.use(express.json({ limit: '100kb' }));
+const jsonDefault = express.json({ limit: '100kb' });
+const jsonUpload = express.json({ limit: '8mb' });
+app.use((req, res, next) => {
+    // Route upload món của admin sẽ tự kiểm tra mật khẩu trước rồi mới parse body lớn (tối đa 8MB)
+    if (req.path.startsWith('/api/admin/dishes')) return next();
+    return jsonDefault(req, res, next);
+});
 app.use('/api', (req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 // sw.js không được cache để khách luôn nhận bản service worker mới
 app.get('/sw.js', (req, res) => {
@@ -688,6 +696,483 @@ app.delete('/api/orders', requireAdmin, wrap(async (req, res) => {
     }
     res.json({ status: 'success' });
 }));
+
+// ---------- Quản lý thực đơn & upload ảnh món ăn ----------
+const DISH_IMG_BUCKET = 'dish-images';
+const DISH_DATA_BUCKET = 'menu-data';
+const DISH_DATA_FILE = 'dishes.json';
+const LOCAL_DATA_FILE = path.join(__dirname, 'data', 'dishes.json');
+const LOCAL_UPLOAD_DIR = path.join(__dirname, 'public', 'images', 'uploads');
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5MB
+const DISH_CACHE_MS = 15000;
+
+const ensuredBuckets = new Set();
+let dishBackendMode = null; // 'table' | 'storage' | 'local'
+let dishesCache = { at: 0, data: null };
+let dishWriteQueue = Promise.resolve();
+
+function serializeDishWrite(fn) {
+    const next = dishWriteQueue.then(fn, fn);
+    dishWriteQueue = next.catch(() => {});
+    return next;
+}
+
+function invalidateDishesCache() {
+    dishesCache = { at: 0, data: null };
+}
+
+function normalizeDish(d) {
+    return {
+        id: String(d.id),
+        cat: DISH_CATEGORIES.includes(d.cat) ? d.cat : 'main',
+        img: String(d.img || ''),
+        emoji: String(d.emoji || ''),
+        name: String(d.name || ''),
+        cals: Math.round(Number(d.cals) || 0),
+        p: Math.round((Number(d.p) || 0) * 10) / 10,
+        c: Math.round((Number(d.c) || 0) * 10) / 10,
+        f: Math.round((Number(d.f) || 0) * 10) / 10,
+        veg: !!d.veg
+    };
+}
+
+function slugifyDish(name) {
+    return String(name || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[đĐ]/g, 'd')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 40) || 'mon-an';
+}
+
+function detectImageType(buf) {
+    if (buf.length < 12) return null;
+    if (buf[0] === 0xFF && buf[1] === 0xD8 && buf[2] === 0xFF) return { ext: 'jpg', mime: 'image/jpeg' };
+    if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47 &&
+        buf[4] === 0x0D && buf[5] === 0x0A && buf[6] === 0x1A && buf[7] === 0x0A) return { ext: 'png', mime: 'image/png' };
+    if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) return { ext: 'gif', mime: 'image/gif' };
+    if (buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP') return { ext: 'webp', mime: 'image/webp' };
+    return null;
+}
+
+function cleanImgUrl(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    if (s.length > 600 || /[\s"'<>]/.test(s)) {
+        throw Object.assign(new Error('Đường dẫn ảnh không hợp lệ.'), { status: 400 });
+    }
+    if (/^https?:\/\/.+/i.test(s)) return s;
+    if (/^images\/[a-zA-Z0-9._\-/]+$/.test(s) && !s.includes('..')) return s;
+    throw Object.assign(new Error('Đường dẫn ảnh chỉ chấp nhận link http(s):// hoặc images/...'), { status: 400 });
+}
+
+async function ensureBucket(name, opts) {
+    if (ensuredBuckets.has(name)) return true;
+    const { error: getErr } = await supabase.storage.getBucket(name);
+    if (!getErr) {
+        ensuredBuckets.add(name);
+        return true;
+    }
+    const { error: createErr } = await supabase.storage.createBucket(name, opts);
+    if (createErr && !/already exists/i.test(createErr.message || '')) {
+        throw createErr;
+    }
+    ensuredBuckets.add(name);
+    return true;
+}
+
+async function uploadDishImage(dataUrl, dishName) {
+    const m = /^data:image\/[a-zA-Z0-9.+-]+;base64,([A-Za-z0-9+/=\s]+)$/.exec(String(dataUrl || '').trim());
+    if (!m) {
+        throw Object.assign(new Error('Dữ liệu ảnh tải lên không hợp lệ.'), { status: 400 });
+    }
+    const buf = Buffer.from(m[1], 'base64');
+    if (!buf.length || buf.length > MAX_IMAGE_BYTES) {
+        throw Object.assign(new Error('Ảnh tối đa 5MB.'), { status: 400 });
+    }
+    const info = detectImageType(buf);
+    if (!info) {
+        throw Object.assign(new Error('Chỉ hỗ trợ ảnh định dạng JPG, PNG, WebP hoặc GIF.'), { status: 400 });
+    }
+
+    const filename = `${slugifyDish(dishName)}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}.${info.ext}`;
+    try {
+        await ensureBucket(DISH_IMG_BUCKET, {
+            public: true,
+            fileSizeLimit: MAX_IMAGE_BYTES,
+            allowedMimeTypes: ['image/jpeg', 'image/png', 'image/webp', 'image/gif']
+        });
+        const { error } = await supabase.storage
+            .from(DISH_IMG_BUCKET)
+            .upload(filename, buf, { contentType: info.mime, cacheControl: '31536000', upsert: false });
+        if (error) throw error;
+        const { data } = supabase.storage.from(DISH_IMG_BUCKET).getPublicUrl(filename);
+        if (data && data.publicUrl) return data.publicUrl;
+    } catch (err) {
+        console.error('[STORAGE] Lỗi upload ảnh lên Supabase, chuyển sang lưu local:', err.message);
+    }
+
+    await fs.promises.mkdir(LOCAL_UPLOAD_DIR, { recursive: true });
+    await fs.promises.writeFile(path.join(LOCAL_UPLOAD_DIR, filename), buf);
+    return 'images/uploads/' + filename;
+}
+
+async function deleteUploadedImage(imgUrl) {
+    const s = String(imgUrl || '');
+    if (!s) return;
+    const base = `${SUPABASE_URL.trim().replace(/\/+$/, '')}/storage/v1/object/public/${DISH_IMG_BUCKET}/`;
+    if (s.startsWith(base)) {
+        const file = decodeURIComponent(s.slice(base.length));
+        if (file && !file.includes('/') && !file.includes('..')) {
+            await supabase.storage.from(DISH_IMG_BUCKET).remove([file]).catch(() => {});
+        }
+        return;
+    }
+    if (s.startsWith('images/uploads/')) {
+        const file = path.basename(s);
+        if (file && file === s.slice('images/uploads/'.length)) {
+            await fs.promises.unlink(path.join(LOCAL_UPLOAD_DIR, file)).catch(() => {});
+        }
+    }
+}
+
+async function detectDishBackend() {
+    if (dishBackendMode) return dishBackendMode;
+    const { error } = await supabase.from('dishes').select('id').limit(1);
+    if (!error) {
+        dishBackendMode = 'table';
+        return dishBackendMode;
+    }
+    const msg = String(error.message || '');
+    if (error.code === '42P01' || error.code === 'PGRST205' || /Could not find the table/i.test(msg)) {
+        try {
+            await ensureBucket(DISH_DATA_BUCKET, { public: false });
+            dishBackendMode = 'storage';
+            console.log('[MENU] Bảng public.dishes chưa tạo -> tự động lưu thực đơn qua Supabase Storage (menu-data/dishes.json).');
+            return dishBackendMode;
+        } catch (sErr) {
+            console.error('[MENU] Không dùng được Supabase Storage, chuyển sang file local:', sErr.message);
+            dishBackendMode = 'local';
+            return dishBackendMode;
+        }
+    }
+    console.error('[MENU] Lỗi kiểm tra bảng dishes:', msg);
+    dishBackendMode = 'storage';
+    return dishBackendMode;
+}
+
+async function readStorageDishes() {
+    await ensureBucket(DISH_DATA_BUCKET, { public: false });
+    const { data, error } = await supabase.storage.from(DISH_DATA_BUCKET).download(DISH_DATA_FILE);
+    if (error || !data) {
+        const status = error && (error.statusCode || error.status);
+        const msg = String((error && error.message) || '');
+        if (status === 404 || status === '404' || /not found|Object not found/i.test(msg)) {
+            return DEFAULT_DISHES.map(normalizeDish);
+        }
+        throw error || new Error('Không đọc được dishes.json');
+    }
+    const parsed = JSON.parse(await data.text());
+    if (!Array.isArray(parsed)) return DEFAULT_DISHES.map(normalizeDish);
+    return parsed.map(normalizeDish);
+}
+
+async function writeStorageDishes(list) {
+    await ensureBucket(DISH_DATA_BUCKET, { public: false });
+    const buf = Buffer.from(JSON.stringify(list, null, 2), 'utf8');
+    const { error } = await supabase.storage.from(DISH_DATA_BUCKET).upload(DISH_DATA_FILE, buf, {
+        contentType: 'application/json',
+        cacheControl: '0',
+        upsert: true
+    });
+    if (error) throw error;
+}
+
+async function readLocalDishes() {
+    try {
+        const raw = await fs.promises.readFile(LOCAL_DATA_FILE, 'utf8');
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed.map(normalizeDish);
+    } catch (e) {}
+    return DEFAULT_DISHES.map(normalizeDish);
+}
+
+async function writeLocalDishes(list) {
+    await fs.promises.mkdir(path.dirname(LOCAL_DATA_FILE), { recursive: true });
+    await fs.promises.writeFile(LOCAL_DATA_FILE, JSON.stringify(list, null, 2), 'utf8');
+}
+
+async function ensureTableSeeded() {
+    const { data, error } = await supabase.from('dishes').select('id').limit(1);
+    if (error) throw error;
+    if (!data || data.length === 0) {
+        const seed = DEFAULT_DISHES.map((d, idx) => ({ ...normalizeDish(d), sort_order: idx + 1 }));
+        const { error: seedErr } = await supabase.from('dishes').upsert(seed, { onConflict: 'id' });
+        if (seedErr) throw seedErr;
+    }
+}
+
+async function loadAllDishes(forceFresh = false) {
+    if (!forceFresh && dishesCache.data && Date.now() - dishesCache.at < DISH_CACHE_MS) {
+        return dishesCache.data;
+    }
+    const mode = await detectDishBackend();
+    let list;
+    if (mode === 'table') {
+        await ensureTableSeeded();
+        const { data, error } = await supabase
+            .from('dishes')
+            .select('id, cat, img, emoji, name, cals, p, c, f, veg, sort_order')
+            .order('sort_order', { ascending: true })
+            .order('created_at', { ascending: false });
+        if (error) throw error;
+        list = (data || []).map(normalizeDish);
+    } else if (mode === 'storage') {
+        try {
+            list = await readStorageDishes();
+        } catch (err) {
+            console.error('[MENU] Lỗi đọc dishes.json trên Storage:', err.message);
+            list = await readLocalDishes();
+        }
+    } else {
+        list = await readLocalDishes();
+    }
+    dishesCache = { at: Date.now(), data: list };
+    return list;
+}
+
+function validateDishPayload(body) {
+    const b = body || {};
+    const name = String(b.name || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 120);
+    if (!name) throw Object.assign(new Error('Vui lòng nhập tên món ăn.'), { status: 400 });
+
+    const cat = String(b.cat || '').trim();
+    if (!DISH_CATEGORIES.includes(cat)) {
+        throw Object.assign(new Error('Danh mục món không hợp lệ.'), { status: 400 });
+    }
+
+    const cals = num(b.cals, 0, 5000);
+    const p = num(b.p, 0, 500);
+    const c = num(b.c, 0, 500);
+    const f = num(b.f, 0, 500);
+    if (cals === null) throw Object.assign(new Error('Calo phải là số từ 0 đến 5000.'), { status: 400 });
+    if (p === null || c === null || f === null) {
+        throw Object.assign(new Error('Đạm (P), Tinh bột (C), Chất béo (F) phải là số từ 0 đến 500.'), { status: 400 });
+    }
+
+    const emoji = String(b.emoji || '').trim().slice(0, 8);
+    const veg = b.veg === true || b.veg === 'true';
+    return {
+        name,
+        cat,
+        cals: Math.round(cals),
+        p: Math.round(p * 10) / 10,
+        c: Math.round(c * 10) / 10,
+        f: Math.round(f * 10) / 10,
+        veg,
+        emoji
+    };
+}
+
+// Công khai cho trang menu.html tải danh sách món ăn mới nhất
+app.get('/api/dishes', wrap(async (req, res) => {
+    const dishes = await loadAllDishes(false);
+    res.json({ status: 'success', dishes });
+}));
+
+// Admin xem danh sách món mới nhất (không qua cache)
+app.get('/api/admin/dishes', requireAdmin, wrap(async (req, res) => {
+    const dishes = await loadAllDishes(true);
+    res.json({ status: 'success', dishes, storageMode: dishBackendMode });
+}));
+
+// Admin thêm món mới (hỗ trợ upload ảnh trực tiếp hoặc dán link ảnh)
+app.post('/api/admin/dishes', requireAdmin, jsonUpload, wrap(async (req, res) => {
+    const b = req.body || {};
+    let fields;
+    try {
+        fields = validateDishPayload(b);
+    } catch (e) {
+        return res.status(e.status || 400).json({ status: 'error', message: e.message });
+    }
+
+    let img = '';
+    try {
+        if (b.imageData) img = await uploadDishImage(b.imageData, fields.name);
+        else if (b.img) img = cleanImgUrl(b.img);
+    } catch (e) {
+        return res.status(e.status || 400).json({ status: 'error', message: e.message });
+    }
+
+    const id = 'd_' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex');
+    const dish = normalizeDish({ id, ...fields, img });
+
+    try {
+        const saved = await serializeDishWrite(async () => {
+            const mode = await detectDishBackend();
+            if (mode === 'table') {
+                await ensureTableSeeded();
+                const { data: minRow } = await supabase
+                    .from('dishes')
+                    .select('sort_order')
+                    .order('sort_order', { ascending: true })
+                    .limit(1)
+                    .maybeSingle();
+                const sort_order = minRow && Number.isFinite(minRow.sort_order) ? minRow.sort_order - 1 : 0;
+                const { data, error } = await supabase
+                    .from('dishes')
+                    .insert({ ...dish, sort_order })
+                    .select('id, cat, img, emoji, name, cals, p, c, f, veg')
+                    .single();
+                if (error) throw error;
+                invalidateDishesCache();
+                return normalizeDish(data);
+            }
+            const list = mode === 'storage' ? await readStorageDishes() : await readLocalDishes();
+            list.unshift(dish); // món mới lên đầu để dễ thấy ngay
+            if (mode === 'storage') await writeStorageDishes(list);
+            else await writeLocalDishes(list);
+            invalidateDishesCache();
+            return dish;
+        });
+
+        console.log(`[MENU] Đã thêm món "${saved.name}" (${saved.id})`);
+        res.status(201).json({ status: 'success', dish: saved });
+    } catch (err) {
+        if (b.imageData && img) await deleteUploadedImage(img);
+        throw err;
+    }
+}));
+
+// Admin sửa món ăn
+app.patch('/api/admin/dishes/:id', requireAdmin, jsonUpload, wrap(async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    if (!id || id.length > 64 || !/^[a-zA-Z0-9_-]+$/.test(id)) {
+        return res.status(400).json({ status: 'error', message: 'Mã món không hợp lệ.' });
+    }
+    const b = req.body || {};
+    let fields;
+    try {
+        fields = validateDishPayload(b);
+    } catch (e) {
+        return res.status(e.status || 400).json({ status: 'error', message: e.message });
+    }
+
+    let uploadedImg = null;
+    let explicitImg = null;
+    try {
+        if (b.imageData) uploadedImg = await uploadDishImage(b.imageData, fields.name);
+        else if (b.removeImage) explicitImg = '';
+        else if (b.img !== undefined) explicitImg = cleanImgUrl(b.img);
+    } catch (e) {
+        return res.status(e.status || 400).json({ status: 'error', message: e.message });
+    }
+
+    let oldImgToDelete = null;
+    try {
+        const updated = await serializeDishWrite(async () => {
+            const mode = await detectDishBackend();
+            if (mode === 'table') {
+                const { data: existing, error: getErr } = await supabase
+                    .from('dishes')
+                    .select('id, img')
+                    .eq('id', id)
+                    .maybeSingle();
+                if (getErr) throw getErr;
+                if (!existing) return null;
+
+                const nextImg = uploadedImg !== null ? uploadedImg : (explicitImg !== null ? explicitImg : existing.img);
+                if (nextImg !== existing.img) oldImgToDelete = existing.img;
+
+                const { data, error } = await supabase
+                    .from('dishes')
+                    .update({ ...fields, img: nextImg })
+                    .eq('id', id)
+                    .select('id, cat, img, emoji, name, cals, p, c, f, veg')
+                    .single();
+                if (error) throw error;
+                invalidateDishesCache();
+                return normalizeDish(data);
+            }
+
+            const list = mode === 'storage' ? await readStorageDishes() : await readLocalDishes();
+            const idx = list.findIndex(d => d.id === id);
+            if (idx === -1) return null;
+
+            const existing = list[idx];
+            const nextImg = uploadedImg !== null ? uploadedImg : (explicitImg !== null ? explicitImg : existing.img);
+            if (nextImg !== existing.img) oldImgToDelete = existing.img;
+
+            const nextDish = normalizeDish({ ...existing, ...fields, img: nextImg });
+            list[idx] = nextDish;
+            if (mode === 'storage') await writeStorageDishes(list);
+            else await writeLocalDishes(list);
+            invalidateDishesCache();
+            return nextDish;
+        });
+
+        if (!updated) {
+            if (uploadedImg) await deleteUploadedImage(uploadedImg);
+            return res.status(404).json({ status: 'error', message: 'Không tìm thấy món cần sửa.' });
+        }
+        if (oldImgToDelete) await deleteUploadedImage(oldImgToDelete);
+        console.log(`[MENU] Đã cập nhật món "${updated.name}" (${updated.id})`);
+        res.json({ status: 'success', dish: updated });
+    } catch (err) {
+        if (uploadedImg) await deleteUploadedImage(uploadedImg);
+        throw err;
+    }
+}));
+
+// Admin xóa món ăn
+app.delete('/api/admin/dishes/:id', requireAdmin, wrap(async (req, res) => {
+    const id = String(req.params.id || '').trim();
+    if (!id || id.length > 64 || !/^[a-zA-Z0-9_-]+$/.test(id)) {
+        return res.status(400).json({ status: 'error', message: 'Mã món không hợp lệ.' });
+    }
+
+    const removed = await serializeDishWrite(async () => {
+        const mode = await detectDishBackend();
+        if (mode === 'table') {
+            const { data, error } = await supabase
+                .from('dishes')
+                .delete()
+                .eq('id', id)
+                .select('id, name, img');
+            if (error) throw error;
+            invalidateDishesCache();
+            return data && data[0] ? data[0] : null;
+        }
+        const list = mode === 'storage' ? await readStorageDishes() : await readLocalDishes();
+        const idx = list.findIndex(d => d.id === id);
+        if (idx === -1) return null;
+        const [item] = list.splice(idx, 1);
+        if (mode === 'storage') await writeStorageDishes(list);
+        else await writeLocalDishes(list);
+        invalidateDishesCache();
+        return item;
+    });
+
+    if (!removed) {
+        return res.status(404).json({ status: 'error', message: 'Không tìm thấy món cần xóa.' });
+    }
+    if (removed.img) await deleteUploadedImage(removed.img);
+    console.log(`[MENU] Đã xóa món "${removed.name}" (${removed.id})`);
+    res.json({ status: 'success' });
+}));
+
+// Xử lý lỗi parse JSON / dung lượng vượt giới hạn
+app.use((err, req, res, next) => {
+    if (err && err.type === 'entity.too.large') {
+        return res.status(413).json({ status: 'error', message: 'Ảnh hoặc dữ liệu gửi lên quá lớn (tối đa 5MB).' });
+    }
+    if (err && err.type === 'entity.parse.failed') {
+        return res.status(400).json({ status: 'error', message: 'Dữ liệu gửi lên không đúng định dạng JSON.' });
+    }
+    next(err);
+});
 
 app.listen(PORT, () => {
     // Trên Render có biến RENDER_EXTERNAL_URL (https://ten-dich-vu.onrender.com); chạy máy local thì dùng localhost
