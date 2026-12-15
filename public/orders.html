@@ -77,6 +77,9 @@
         function esc(v) {
             return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
         }
+        function fmtVnd(v) {
+            return Math.round(Number(v) || 0).toLocaleString('vi-VN') + 'đ';
+        }
         function readToken() { try { return localStorage.getItem(TOKEN_KEY) || tokenMem; } catch (e) { return tokenMem; } }
         function saveToken(t) {
             tokenMem = t; token = t;
@@ -186,6 +189,7 @@
             list.innerHTML = orders.map(o => {
                 const [txt, cls] = STATUS_TEXT[o.status] || STATUS_TEXT.pending;
                 const items = Array.isArray(o.items) ? o.items : [];
+                const totalPrice = Number(o.total_price) || items.reduce((s, it) => s + (Number(it.price) || 0) * (Number(it.qty) || 0), 0);
                 return `
                     <div class="bg-white rounded-3xl border border-slate-200 p-4 sm:p-5 shadow-sm">
                         <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
@@ -197,13 +201,23 @@
                         </div>
                         ${stepper(o)}
                         <div class="mt-4 pt-4 border-t border-slate-100 space-y-1.5">
-                            ${items.map(i => `
+                            ${items.map(i => {
+                                const subPrice = (Number(i.price) || 0) * (Number(i.qty) || 0);
+                                return `
                                 <div class="flex justify-between gap-3 text-xs">
                                     <span class="font-bold text-slate-700 min-w-0 break-words">${esc(i.name)} <span class="text-slate-400">x${esc(i.qty)}</span></span>
-                                    <span class="font-bold text-food-600 whitespace-nowrap">${Number(i.cals * i.qty).toLocaleString()} kcal</span>
-                                </div>`).join('')}
-                            <div class="flex justify-between text-xs pt-2 border-t border-dashed border-slate-200 font-extrabold">
-                                <span>Tổng calo</span>
+                                    <span class="font-bold whitespace-nowrap text-right">
+                                        ${subPrice > 0 ? `<span class="text-emerald-600 font-extrabold">${fmtVnd(subPrice)}</span> <span class="text-slate-400 text-[11px]">· ${Number(i.cals * i.qty).toLocaleString()} kcal</span>` : `<span class="text-food-600">${Number(i.cals * i.qty).toLocaleString()} kcal</span>`}
+                                    </span>
+                                </div>`;
+                            }).join('')}
+                            ${totalPrice > 0 ? `
+                            <div class="flex justify-between text-sm pt-2 border-t border-dashed border-slate-200 font-black">
+                                <span class="text-slate-900">Tổng tiền</span>
+                                <span class="text-emerald-600">${fmtVnd(totalPrice)}</span>
+                            </div>` : ''}
+                            <div class="flex justify-between text-xs ${totalPrice > 0 ? 'pt-0.5' : 'pt-2 border-t border-dashed border-slate-200'} font-extrabold">
+                                <span class="text-slate-600">Tổng calo</span>
                                 <span class="text-food-600">${Number(o.total_calories).toLocaleString()} kcal</span>
                             </div>
                         </div>

@@ -7,7 +7,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { promisify } = require('util');
 const { createClient } = require('@supabase/supabase-js');
-const { CATEGORIES: DISH_CATEGORIES, DEFAULT_DISHES } = require('./default-dishes');
+const { CATEGORIES: DISH_CATEGORIES, DEFAULT_DISHES, DEFAULT_PRICE_BY_ID } = require('./default-dishes');
 
 const scrypt = promisify(crypto.scrypt);
 
@@ -245,6 +245,15 @@ app.get('/api/me', requireCustomer, (req, res) => {
     res.json({ status: 'success', customer: req.customer });
 });
 
+function calcOrderTotalPrice(items) {
+    if (!Array.isArray(items)) return 0;
+    return items.reduce((sum, i) => {
+        const p = Number(i && i.price);
+        const q = Number(i && i.qty);
+        return sum + (Number.isFinite(p) && p > 0 && Number.isFinite(q) && q > 0 ? Math.round(p) * q : 0);
+    }, 0);
+}
+
 // Khách xem các đơn của chính mình + tiến độ
 app.get('/api/my-orders', requireCustomer, wrap(async (req, res) => {
     const { data, error } = await supabase
@@ -258,7 +267,7 @@ app.get('/api/my-orders', requireCustomer, wrap(async (req, res) => {
         console.error('[SUPABASE] Lỗi khi đọc đơn của khách:', error.message);
         return res.status(500).json({ status: 'error', message: 'Không đọc được danh sách đơn.' });
     }
-    res.json(data);
+    res.json((data || []).map(o => ({ ...o, total_price: calcOrderTotalPrice(o.items) })));
 }));
 
 // ---------- Khách chốt đơn (đăng nhập hoặc không đều được) ----------
@@ -276,22 +285,29 @@ app.post('/api/orders', orderLimiter, wrap(async (req, res) => {
         return res.status(400).json({ status: 'error', message: 'Số điện thoại không hợp lệ.' });
     }
 
-    // Kiểm tra từng món, tự tính lại tổng calo ở server (không tin số client gửi)
+    // Kiểm tra từng món, tự tính lại tổng calo và tổng tiền ở server (không tin số client gửi)
     if (!Array.isArray(b.items) || b.items.length < 1 || b.items.length > 50) {
         return res.status(400).json({ status: 'error', message: 'Đơn phải có từ 1 đến 50 món.' });
     }
+    const catalog = await loadAllDishes(false).catch(() => DEFAULT_DISHES);
+    const dishById = new Map(catalog.map(d => [String(d.id), d]));
     const items = [];
     for (const i of b.items) {
-        const cals = num(i && i.cals, 0, 5000);
+        const id = String((i && i.id) || '').trim();
+        const ref = dishById.get(id);
+        const cals = ref ? ref.cals : num(i && i.cals, 0, 5000);
         const qty = num(i && i.qty, 1, 99);
-        const itemName = String((i && i.name) || '').trim().slice(0, 120);
+        const itemName = ref ? ref.name : String((i && i.name) || '').trim().slice(0, 120);
+        const clientPrice = num(i && i.price, 0, 10000000);
+        const price = ref ? ref.price : (clientPrice !== null ? Math.round(clientPrice) : 0);
         if (cals === null || qty === null || !Number.isInteger(qty) || !itemName) {
             return res.status(400).json({ status: 'error', message: 'Có món ăn không hợp lệ.' });
         }
-        const cat = ['main', 'salad', 'breakfast', 'drink', 'snack'].includes(i && i.cat) ? i.cat : '';
-        items.push({ id: String((i && i.id) || ''), name: itemName, cals, qty, cat });
+        const cat = ref ? ref.cat : (['main', 'salad', 'breakfast', 'drink', 'snack'].includes(i && i.cat) ? i.cat : '');
+        items.push({ id, name: itemName, cals, price, qty, cat });
     }
     const totalCalories = items.reduce((s, i) => s + i.cals * i.qty, 0);
+    const totalPrice = calcOrderTotalPrice(items);
 
     const row = {
         customer_id: customer ? customer.id : null,
@@ -335,7 +351,7 @@ app.post('/api/orders', orderLimiter, wrap(async (req, res) => {
     }
 
     console.log(`[SUPABASE] Đã lưu đơn #${data.id} của ${name}${customer ? ` (tài khoản #${customer.id})` : ' (khách vãng lai)'}`);
-    res.status(201).json({ status: 'success', id: data.id, linked: !!customer, message: `Đã lưu đơn #${data.id}!` });
+    res.status(201).json({ status: 'success', id: data.id, totalPrice, linked: !!customer, message: `Đã lưu đơn #${data.id}!` });
 }));
 
 // ---------- Lời khuyên dinh dưỡng từ Gemini ----------
@@ -646,7 +662,7 @@ app.get('/api/orders', requireAdmin, wrap(async (req, res) => {
         console.error('[SUPABASE] Lỗi khi đọc đơn:', error.message);
         return res.status(500).json({ status: 'error', message: 'Không đọc được danh sách đơn.' });
     }
-    res.json(data);
+    res.json((data || []).map(o => ({ ...o, total_price: calcOrderTotalPrice(o.items) })));
 }));
 
 // Đổi trạng thái đơn. Body: { "status": "pending" | "preparing" | "completed" }
@@ -701,13 +717,16 @@ app.delete('/api/orders', requireAdmin, wrap(async (req, res) => {
 const DISH_IMG_BUCKET = 'dish-images';
 const DISH_DATA_BUCKET = 'menu-data';
 const DISH_DATA_FILE = 'dishes.json';
+const DISH_PRICES_FILE = 'dish-prices.json';
 const LOCAL_DATA_FILE = path.join(__dirname, 'data', 'dishes.json');
+const LOCAL_PRICES_FILE = path.join(__dirname, 'data', 'dish-prices.json');
 const LOCAL_UPLOAD_DIR = path.join(__dirname, 'public', 'images', 'uploads');
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5MB
 const DISH_CACHE_MS = 15000;
 
 const ensuredBuckets = new Set();
 let dishBackendMode = null; // 'table' | 'storage' | 'local'
+let tableHasPriceColumn = false;
 let dishesCache = { at: 0, data: null };
 let dishWriteQueue = Promise.resolve();
 
@@ -722,12 +741,16 @@ function invalidateDishesCache() {
 }
 
 function normalizeDish(d) {
+    const id = String(d.id);
+    const hasPrice = d.price !== undefined && d.price !== null && d.price !== '';
+    const rawPrice = hasPrice ? Number(d.price) : (DEFAULT_PRICE_BY_ID[id] ?? 0);
     return {
-        id: String(d.id),
+        id,
         cat: DISH_CATEGORIES.includes(d.cat) ? d.cat : 'main',
         img: String(d.img || ''),
         emoji: String(d.emoji || ''),
         name: String(d.name || ''),
+        price: Number.isFinite(rawPrice) && rawPrice >= 0 ? Math.round(rawPrice) : 0,
         cals: Math.round(Number(d.cals) || 0),
         p: Math.round((Number(d.p) || 0) * 10) / 10,
         c: Math.round((Number(d.c) || 0) * 10) / 10,
@@ -838,14 +861,53 @@ async function deleteUploadedImage(imgUrl) {
     }
 }
 
+async function readPriceMap() {
+    try {
+        await ensureBucket(DISH_DATA_BUCKET, { public: false });
+        const { data, error } = await supabase.storage.from(DISH_DATA_BUCKET).download(DISH_PRICES_FILE);
+        if (!error && data) {
+            const parsed = JSON.parse(await data.text());
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+        }
+    } catch (e) {}
+    try {
+        const raw = await fs.promises.readFile(LOCAL_PRICES_FILE, 'utf8');
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+    } catch (e) {}
+    return {};
+}
+
+async function writePriceMap(map) {
+    try {
+        await ensureBucket(DISH_DATA_BUCKET, { public: false });
+        const buf = Buffer.from(JSON.stringify(map, null, 2), 'utf8');
+        const { error } = await supabase.storage.from(DISH_DATA_BUCKET).upload(DISH_PRICES_FILE, buf, {
+            contentType: 'application/json',
+            cacheControl: '0',
+            upsert: true
+        });
+        if (!error) return;
+    } catch (e) {}
+    await fs.promises.mkdir(path.dirname(LOCAL_PRICES_FILE), { recursive: true });
+    await fs.promises.writeFile(LOCAL_PRICES_FILE, JSON.stringify(map, null, 2), 'utf8');
+}
+
 async function detectDishBackend() {
     if (dishBackendMode) return dishBackendMode;
-    const { error } = await supabase.from('dishes').select('id').limit(1);
+    const { error } = await supabase.from('dishes').select('id, price').limit(1);
     if (!error) {
         dishBackendMode = 'table';
+        tableHasPriceColumn = true;
         return dishBackendMode;
     }
     const msg = String(error.message || '');
+    if (error.code === '42703' || /column .*price.* does not exist/i.test(msg)) {
+        dishBackendMode = 'table';
+        tableHasPriceColumn = false;
+        console.log('[MENU] Bảng public.dishes chưa có cột price -> tự động lưu giá phụ trợ qua menu-data/dish-prices.json (có thể chạy ALTER TABLE trong supabase-dishes.sql).');
+        return dishBackendMode;
+    }
     if (error.code === '42P01' || error.code === 'PGRST205' || /Could not find the table/i.test(msg)) {
         try {
             await ensureBucket(DISH_DATA_BUCKET, { public: false });
@@ -908,7 +970,11 @@ async function ensureTableSeeded() {
     const { data, error } = await supabase.from('dishes').select('id').limit(1);
     if (error) throw error;
     if (!data || data.length === 0) {
-        const seed = DEFAULT_DISHES.map((d, idx) => ({ ...normalizeDish(d), sort_order: idx + 1 }));
+        const seed = DEFAULT_DISHES.map((d, idx) => {
+            const row = { ...normalizeDish(d), sort_order: idx + 1 };
+            if (!tableHasPriceColumn) delete row.price;
+            return row;
+        });
         const { error: seedErr } = await supabase.from('dishes').upsert(seed, { onConflict: 'id' });
         if (seedErr) throw seedErr;
     }
@@ -922,13 +988,22 @@ async function loadAllDishes(forceFresh = false) {
     let list;
     if (mode === 'table') {
         await ensureTableSeeded();
+        const cols = tableHasPriceColumn
+            ? 'id, cat, img, emoji, name, price, cals, p, c, f, veg, sort_order'
+            : 'id, cat, img, emoji, name, cals, p, c, f, veg, sort_order';
         const { data, error } = await supabase
             .from('dishes')
-            .select('id, cat, img, emoji, name, cals, p, c, f, veg, sort_order')
+            .select(cols)
             .order('sort_order', { ascending: true })
             .order('created_at', { ascending: false });
         if (error) throw error;
-        list = (data || []).map(normalizeDish);
+        const priceMap = tableHasPriceColumn ? null : await readPriceMap();
+        list = (data || []).map(row => {
+            if (!tableHasPriceColumn && priceMap && Object.prototype.hasOwnProperty.call(priceMap, row.id)) {
+                return normalizeDish({ ...row, price: priceMap[row.id] });
+            }
+            return normalizeDish(row);
+        });
     } else if (mode === 'storage') {
         try {
             list = await readStorageDishes();
@@ -953,10 +1028,12 @@ function validateDishPayload(body) {
         throw Object.assign(new Error('Danh mục món không hợp lệ.'), { status: 400 });
     }
 
+    const price = num(b.price, 0, 10000000);
     const cals = num(b.cals, 0, 5000);
     const p = num(b.p, 0, 500);
     const c = num(b.c, 0, 500);
     const f = num(b.f, 0, 500);
+    if (price === null) throw Object.assign(new Error('Giá tiền phải là số từ 0 đến 10.000.000đ.'), { status: 400 });
     if (cals === null) throw Object.assign(new Error('Calo phải là số từ 0 đến 5000.'), { status: 400 });
     if (p === null || c === null || f === null) {
         throw Object.assign(new Error('Đạm (P), Tinh bột (C), Chất béo (F) phải là số từ 0 đến 500.'), { status: 400 });
@@ -967,6 +1044,7 @@ function validateDishPayload(body) {
     return {
         name,
         cat,
+        price: Math.round(price),
         cals: Math.round(cals),
         p: Math.round(p * 10) / 10,
         c: Math.round(c * 10) / 10,
@@ -1021,14 +1099,24 @@ app.post('/api/admin/dishes', requireAdmin, jsonUpload, wrap(async (req, res) =>
                     .limit(1)
                     .maybeSingle();
                 const sort_order = minRow && Number.isFinite(minRow.sort_order) ? minRow.sort_order - 1 : 0;
+                const rowToInsert = { ...dish, sort_order };
+                if (!tableHasPriceColumn) delete rowToInsert.price;
+                const cols = tableHasPriceColumn
+                    ? 'id, cat, img, emoji, name, price, cals, p, c, f, veg'
+                    : 'id, cat, img, emoji, name, cals, p, c, f, veg';
                 const { data, error } = await supabase
                     .from('dishes')
-                    .insert({ ...dish, sort_order })
-                    .select('id, cat, img, emoji, name, cals, p, c, f, veg')
+                    .insert(rowToInsert)
+                    .select(cols)
                     .single();
                 if (error) throw error;
+                if (!tableHasPriceColumn) {
+                    const priceMap = await readPriceMap();
+                    priceMap[dish.id] = dish.price;
+                    await writePriceMap(priceMap);
+                }
                 invalidateDishesCache();
-                return normalizeDish(data);
+                return normalizeDish(tableHasPriceColumn ? data : { ...data, price: dish.price });
             }
             const list = mode === 'storage' ? await readStorageDishes() : await readLocalDishes();
             list.unshift(dish); // món mới lên đầu để dễ thấy ngay
@@ -1086,15 +1174,25 @@ app.patch('/api/admin/dishes/:id', requireAdmin, jsonUpload, wrap(async (req, re
                 const nextImg = uploadedImg !== null ? uploadedImg : (explicitImg !== null ? explicitImg : existing.img);
                 if (nextImg !== existing.img) oldImgToDelete = existing.img;
 
+                const rowToUpdate = { ...fields, img: nextImg };
+                if (!tableHasPriceColumn) delete rowToUpdate.price;
+                const cols = tableHasPriceColumn
+                    ? 'id, cat, img, emoji, name, price, cals, p, c, f, veg'
+                    : 'id, cat, img, emoji, name, cals, p, c, f, veg';
                 const { data, error } = await supabase
                     .from('dishes')
-                    .update({ ...fields, img: nextImg })
+                    .update(rowToUpdate)
                     .eq('id', id)
-                    .select('id, cat, img, emoji, name, cals, p, c, f, veg')
+                    .select(cols)
                     .single();
                 if (error) throw error;
+                if (!tableHasPriceColumn) {
+                    const priceMap = await readPriceMap();
+                    priceMap[id] = fields.price;
+                    await writePriceMap(priceMap);
+                }
                 invalidateDishesCache();
-                return normalizeDish(data);
+                return normalizeDish(tableHasPriceColumn ? data : { ...data, price: fields.price });
             }
 
             const list = mode === 'storage' ? await readStorageDishes() : await readLocalDishes();
@@ -1142,6 +1240,13 @@ app.delete('/api/admin/dishes/:id', requireAdmin, wrap(async (req, res) => {
                 .eq('id', id)
                 .select('id, name, img');
             if (error) throw error;
+            if (!tableHasPriceColumn && data && data[0]) {
+                const priceMap = await readPriceMap();
+                if (Object.prototype.hasOwnProperty.call(priceMap, id)) {
+                    delete priceMap[id];
+                    await writePriceMap(priceMap);
+                }
+            }
             invalidateDishesCache();
             return data && data[0] ? data[0] : null;
         }

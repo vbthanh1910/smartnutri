@@ -92,6 +92,8 @@
             <input id="search" type="search" placeholder="Tìm món ăn..." maxlength="60" class="flex-1 px-4 py-3 rounded-xl border border-slate-200 bg-white text-sm font-semibold outline-none focus:ring-2 focus:ring-food-500">
             <select id="sort" class="px-4 py-3 rounded-xl border border-slate-200 bg-white text-sm font-bold outline-none focus:ring-2 focus:ring-food-500">
                 <option value="default">Sắp xếp: Mặc định</option>
+                <option value="price-asc">Giá thấp → cao</option>
+                <option value="price-desc">Giá cao → thấp</option>
                 <option value="cal-asc">Calo thấp → cao</option>
                 <option value="cal-desc">Calo cao → thấp</option>
                 <option value="fit-desc">Phù hợp với tôi nhất</option>
@@ -117,9 +119,11 @@
             </div>
             <div class="min-w-0">
                 <div class="flex items-baseline gap-1.5 sm:gap-2 whitespace-nowrap">
-                    <span id="cart-cals" class="text-base sm:text-lg font-black text-food-500">0</span>
-                    <span id="cart-target-wrap" class="text-xs text-slate-400 hidden">/ <span id="cart-target">0</span> kcal</span>
-                    <span id="cart-kcal-unit" class="text-xs text-slate-400">kcal</span>
+                    <span id="cart-price" class="text-base sm:text-lg font-black text-emerald-400">0đ</span>
+                    <span class="text-slate-600 text-xs">·</span>
+                    <span id="cart-cals" class="text-xs sm:text-sm font-extrabold text-food-500">0</span>
+                    <span id="cart-target-wrap" class="text-[11px] text-slate-400 hidden">/ <span id="cart-target">0</span> kcal</span>
+                    <span id="cart-kcal-unit" class="text-[11px] text-slate-400">kcal</span>
                 </div>
                 <p id="cart-sub" class="text-xs text-slate-300 truncate">Bấm để xem khay ăn</p>
             </div>
@@ -144,10 +148,14 @@
                 <p class="text-[10px] text-emerald-700 mt-2">Gợi ý mang tính tham khảo, bạn có thể ăn theo sở thích.</p>
             </div>
 
-            <div class="pt-3 border-t border-slate-100 space-y-3">
+            <div class="pt-3 border-t border-slate-100 space-y-2.5">
                 <div class="flex justify-between items-center text-sm font-extrabold text-slate-900">
+                    <span>Tổng tiền:</span>
+                    <span id="modal-total-price" class="text-emerald-600 text-lg font-black">0đ</span>
+                </div>
+                <div class="flex justify-between items-center text-xs font-bold text-slate-600">
                     <span>Tổng calo:</span>
-                    <span id="modal-total" class="text-food-600 text-lg">0 kcal</span>
+                    <span id="modal-total" class="text-food-600 font-extrabold">0 kcal</span>
                 </div>
                 <div id="modal-target-row" class="hidden flex justify-between items-center text-xs font-bold text-slate-600">
                     <span>Calo mục tiêu mỗi ngày:</span>
@@ -223,41 +231,41 @@
         // Danh sách món dự phòng khi mất mạng; khi mở trang sẽ tự tải danh sách mới nhất từ /api/dishes.
         const DEFAULT_DISHES = [
             // Món chính
-            { id: '1',   cat: 'main', img: 'images/gao-lut-uc-ga.jpg', name: 'Cơm Gạo Lứt Ức Gà Áp Chảo',        cals: 450, p: 38, c: 45, f: 8 },
-            { id: '3',   cat: 'main', img: 'images/ca-hoi-nuong-mang-tay.jpg', name: 'Cá Hồi Nướng Măng Tây',            cals: 520, p: 35, c: 30, f: 22 },
-            { id: 'm01', cat: 'main', img: 'images/bun-gao-lut-bo-xao-sa.jpg', name: 'Bún Gạo Lứt Bò Xào Sả',             cals: 480, p: 32, c: 52, f: 14 },
-            { id: 'm02', cat: 'main', img: 'images/com-gao-lut-suon-nuong.jpg', name: 'Cơm Gạo Lứt Sườn Nướng Ít Béo',     cals: 540, p: 34, c: 58, f: 16 },
-            { id: 'm03', cat: 'main', img: 'images/pho-ga.jpg', name: 'Phở Gà Ít Bánh',                    cals: 390, p: 30, c: 42, f: 9 },
-            { id: 'm04', cat: 'main', img: 'images/com-gao-lut-dau-hu-sot-nam.jpg', name: 'Cơm Gạo Lứt Đậu Hũ Sốt Nấm',        cals: 410, p: 22, c: 55, f: 12, veg: true },
-            { id: 'm05', cat: 'main', img: 'images/tom-hap-bi-ngoi-va-khoai-lang.jpg', name: 'Tôm Hấp Bí Ngòi & Khoai Lang',      cals: 360, p: 30, c: 38, f: 7 },
-            { id: 'm06', cat: 'main', img: 'images/uc-ga-teriyaki-khoai-tay-nghien.jpg', name: 'Ức Gà Teriyaki Khoai Tây Nghiền',   cals: 500, p: 40, c: 52, f: 12 },
-            { id: 'm07', cat: 'main', img: 'images/ca-basa-ap-chao-rau-cu-hap.jpg', name: 'Cá Basa Áp Chảo Rau Củ Hấp',        cals: 340, p: 28, c: 25, f: 13 },
-            { id: 'm08', cat: 'main', img: 'images/mi-soba-ga-rau-cu.jpg', name: 'Mì Soba Gà Rau Củ',                 cals: 470, p: 33, c: 55, f: 10 },
+            { id: '1',   cat: 'main', img: 'images/gao-lut-uc-ga.jpg', name: 'Cơm Gạo Lứt Ức Gà Áp Chảo',        price: 55000, cals: 450, p: 38, c: 45, f: 8 },
+            { id: '3',   cat: 'main', img: 'images/ca-hoi-nuong-mang-tay.jpg', name: 'Cá Hồi Nướng Măng Tây',            price: 89000, cals: 520, p: 35, c: 30, f: 22 },
+            { id: 'm01', cat: 'main', img: 'images/bun-gao-lut-bo-xao-sa.jpg', name: 'Bún Gạo Lứt Bò Xào Sả',             price: 65000, cals: 480, p: 32, c: 52, f: 14 },
+            { id: 'm02', cat: 'main', img: 'images/com-gao-lut-suon-nuong.jpg', name: 'Cơm Gạo Lứt Sườn Nướng Ít Béo',     price: 62000, cals: 540, p: 34, c: 58, f: 16 },
+            { id: 'm03', cat: 'main', img: 'images/pho-ga.jpg', name: 'Phở Gà Ít Bánh',                    price: 52000, cals: 390, p: 30, c: 42, f: 9 },
+            { id: 'm04', cat: 'main', img: 'images/com-gao-lut-dau-hu-sot-nam.jpg', name: 'Cơm Gạo Lứt Đậu Hũ Sốt Nấm',        price: 48000, cals: 410, p: 22, c: 55, f: 12, veg: true },
+            { id: 'm05', cat: 'main', img: 'images/tom-hap-bi-ngoi-va-khoai-lang.jpg', name: 'Tôm Hấp Bí Ngòi & Khoai Lang',      price: 68000, cals: 360, p: 30, c: 38, f: 7 },
+            { id: 'm06', cat: 'main', img: 'images/uc-ga-teriyaki-khoai-tay-nghien.jpg', name: 'Ức Gà Teriyaki Khoai Tây Nghiền',   price: 59000, cals: 500, p: 40, c: 52, f: 12 },
+            { id: 'm07', cat: 'main', img: 'images/ca-basa-ap-chao-rau-cu-hap.jpg', name: 'Cá Basa Áp Chảo Rau Củ Hấp',        price: 56000, cals: 340, p: 28, c: 25, f: 13 },
+            { id: 'm08', cat: 'main', img: 'images/mi-soba-ga-rau-cu.jpg', name: 'Mì Soba Gà Rau Củ',                 price: 58000, cals: 470, p: 33, c: 55, f: 10 },
             // Salad & Rau
-            { id: '2',   cat: 'salad', img: 'images/salad-bo-my-dau-giam.jpg', name: 'Salad Bò Mỹ Sốt Dầu Giấm',         cals: 380, p: 32, c: 18, f: 14 },
-            { id: 's01', cat: 'salad', img: 'images/salad-uc-ga-quinoa.jpg', name: 'Salad Ức Gà Quinoa',                cals: 360, p: 34, c: 30, f: 10 },
-            { id: 's02', cat: 'salad', img: 'images/salad-tom-bo.jpg', name: 'Salad Tôm Bơ',                      cals: 330, p: 24, c: 16, f: 19 },
-            { id: 's03', cat: 'salad', img: 'images/salad-rau-cu-hat-chia.jpg', name: 'Salad Rau Củ Hạt Chia',             cals: 220, p: 8,  c: 28, f: 9,  veg: true },
-            { id: 's04', cat: 'salad', img: 'images/salad-ca-ngu-trung.jpg', name: 'Salad Cá Ngừ Trứng',                cals: 310, p: 30, c: 12, f: 16 },
-            { id: 's05', cat: 'salad', img: 'images/goi-cuon-tom-thit.jpg', name: 'Gỏi Cuốn Tôm Thịt (4 cuốn)',        cals: 280, p: 20, c: 40, f: 4 },
+            { id: '2',   cat: 'salad', img: 'images/salad-bo-my-dau-giam.jpg', name: 'Salad Bò Mỹ Sốt Dầu Giấm',         price: 65000, cals: 380, p: 32, c: 18, f: 14 },
+            { id: 's01', cat: 'salad', img: 'images/salad-uc-ga-quinoa.jpg', name: 'Salad Ức Gà Quinoa',                price: 55000, cals: 360, p: 34, c: 30, f: 10 },
+            { id: 's02', cat: 'salad', img: 'images/salad-tom-bo.jpg', name: 'Salad Tôm Bơ',                      price: 62000, cals: 330, p: 24, c: 16, f: 19 },
+            { id: 's03', cat: 'salad', img: 'images/salad-rau-cu-hat-chia.jpg', name: 'Salad Rau Củ Hạt Chia',             price: 42000, cals: 220, p: 8,  c: 28, f: 9,  veg: true },
+            { id: 's04', cat: 'salad', img: 'images/salad-ca-ngu-trung.jpg', name: 'Salad Cá Ngừ Trứng',                price: 52000, cals: 310, p: 30, c: 12, f: 16 },
+            { id: 's05', cat: 'salad', img: 'images/goi-cuon-tom-thit.jpg', name: 'Gỏi Cuốn Tôm Thịt (4 cuốn)',        price: 45000, cals: 280, p: 20, c: 40, f: 4 },
             // Bữa sáng
-            { id: 'b01', cat: 'breakfast', img: 'images/yen-mach-sua-hanh-nhan-trai-cay.jpg', name: 'Yến Mạch Sữa Hạnh Nhân Trái Cây',     cals: 320, p: 11, c: 48, f: 9, veg: true },
-            { id: 'b02', cat: 'breakfast', img: 'images/trung-op-la-banh-mi-nguyen-cam-bo.jpg', name: 'Trứng Ốp La Bánh Mì Nguyên Cám Bơ',   cals: 380, p: 18, c: 34, f: 18, veg: true },
-            { id: 'b03', cat: 'breakfast', img: 'images/sandwich-uc-ga-rau-cu.jpg', name: 'Sandwich Ức Gà Rau Củ',               cals: 350, p: 28, c: 36, f: 9 },
-            { id: 'b04', cat: 'breakfast', img: 'images/banh-mi-den-trung-ca-hoi-hun-khoi.jpg', name: 'Bánh Mì Đen Trứng Cá Hồi Hun Khói',   cals: 340, p: 22, c: 30, f: 14 },
-            { id: 'b05', cat: 'breakfast', img: 'images/sua-chua-hy-lap-granola-mat-ong.jpg', name: 'Sữa Chua Hy Lạp Granola Mật Ong',     cals: 290, p: 17, c: 36, f: 8, veg: true },
+            { id: 'b01', cat: 'breakfast', img: 'images/yen-mach-sua-hanh-nhan-trai-cay.jpg', name: 'Yến Mạch Sữa Hạnh Nhân Trái Cây',     price: 42000, cals: 320, p: 11, c: 48, f: 9, veg: true },
+            { id: 'b02', cat: 'breakfast', img: 'images/trung-op-la-banh-mi-nguyen-cam-bo.jpg', name: 'Trứng Ốp La Bánh Mì Nguyên Cám Bơ',   price: 45000, cals: 380, p: 18, c: 34, f: 18, veg: true },
+            { id: 'b03', cat: 'breakfast', img: 'images/sandwich-uc-ga-rau-cu.jpg', name: 'Sandwich Ức Gà Rau Củ',               price: 48000, cals: 350, p: 28, c: 36, f: 9 },
+            { id: 'b04', cat: 'breakfast', img: 'images/banh-mi-den-trung-ca-hoi-hun-khoi.jpg', name: 'Bánh Mì Đen Trứng Cá Hồi Hun Khói',   price: 65000, cals: 340, p: 22, c: 30, f: 14 },
+            { id: 'b05', cat: 'breakfast', img: 'images/sua-chua-hy-lap-granola-mat-ong.jpg', name: 'Sữa Chua Hy Lạp Granola Mật Ong',     price: 45000, cals: 290, p: 17, c: 36, f: 8, veg: true },
             // Đồ uống
-            { id: '4',   cat: 'drink', img: 'images/sinh-to-bo-yen-mach-protein.jpg', name: 'Sinh Tố Bơ Yến Mạch Protein',          cals: 280, p: 15, c: 35, f: 9,  veg: true },
-            { id: 'd01', cat: 'drink', img: 'images/sinh-to-chuoi-bo-dau-phong.jpg', name: 'Sinh Tố Chuối Bơ Đậu Phộng',           cals: 310, p: 12, c: 38, f: 13, veg: true },
-            { id: 'd02', cat: 'drink', img: 'images/nuoc-ep-can-tay-tao.jpg', name: 'Nước Ép Cần Tây Táo',                  cals: 110, p: 2,  c: 26, f: 0,  veg: true },
-            { id: 'd03', cat: 'drink', img: 'images/matcha-latte-sua-hat.jpg', name: 'Matcha Latte Sữa Hạt',                 cals: 120, p: 4,  c: 16, f: 4,  veg: true },
-            { id: 'd04', cat: 'drink', img: 'images/sinh-to-dau-protein.jpg', name: 'Sinh Tố Dâu Protein',                  cals: 240, p: 25, c: 22, f: 5 },
+            { id: '4',   cat: 'drink', img: 'images/sinh-to-bo-yen-mach-protein.jpg', name: 'Sinh Tố Bơ Yến Mạch Protein',          price: 45000, cals: 280, p: 15, c: 35, f: 9,  veg: true },
+            { id: 'd01', cat: 'drink', img: 'images/sinh-to-chuoi-bo-dau-phong.jpg', name: 'Sinh Tố Chuối Bơ Đậu Phộng',           price: 42000, cals: 310, p: 12, c: 38, f: 13, veg: true },
+            { id: 'd02', cat: 'drink', img: 'images/nuoc-ep-can-tay-tao.jpg', name: 'Nước Ép Cần Tây Táo',                  price: 35000, cals: 110, p: 2,  c: 26, f: 0,  veg: true },
+            { id: 'd03', cat: 'drink', img: 'images/matcha-latte-sua-hat.jpg', name: 'Matcha Latte Sữa Hạt',                 price: 39000, cals: 120, p: 4,  c: 16, f: 4,  veg: true },
+            { id: 'd04', cat: 'drink', img: 'images/sinh-to-dau-protein.jpg', name: 'Sinh Tố Dâu Protein',                  price: 48000, cals: 240, p: 25, c: 22, f: 5 },
             // Ăn nhẹ
-            { id: 'n01', cat: 'snack', img: 'images/hat-hon-hop-khong-muoi.jpg', name: 'Hạt Hỗn Hợp Không Muối (30g)',          cals: 180, p: 6,  c: 7,  f: 15, veg: true },
-            { id: 'n02', cat: 'snack', img: 'images/chuoi-nuong-mat-ong-yen-mach.jpg', name: 'Chuối Nướng Mật Ong Yến Mạch',          cals: 200, p: 4,  c: 40, f: 4,  veg: true },
-            { id: 'n03', cat: 'snack', img: 'images/protein-bar-yen-mach.jpg', name: 'Protein Bar Yến Mạch',                  cals: 220, p: 15, c: 22, f: 8 },
-            { id: 'n04', cat: 'snack', img: 'images/trung-luoc.jpg', name: 'Trứng Luộc (2 quả)',                    cals: 140, p: 12, c: 1,  f: 10, veg: true },
-            { id: 'n05', cat: 'snack', img: 'images/sua-chua-trai-cay-tuoi.jpg', name: 'Sữa Chua Trái Cây Tươi',                cals: 150, p: 7,  c: 24, f: 3,  veg: true }
+            { id: 'n01', cat: 'snack', img: 'images/hat-hon-hop-khong-muoi.jpg', name: 'Hạt Hỗn Hợp Không Muối (30g)',          price: 28000, cals: 180, p: 6,  c: 7,  f: 15, veg: true },
+            { id: 'n02', cat: 'snack', img: 'images/chuoi-nuong-mat-ong-yen-mach.jpg', name: 'Chuối Nướng Mật Ong Yến Mạch',          price: 25000, cals: 200, p: 4,  c: 40, f: 4,  veg: true },
+            { id: 'n03', cat: 'snack', img: 'images/protein-bar-yen-mach.jpg', name: 'Protein Bar Yến Mạch',                  price: 32000, cals: 220, p: 15, c: 22, f: 8 },
+            { id: 'n04', cat: 'snack', img: 'images/trung-luoc.jpg', name: 'Trứng Luộc (2 quả)',                    price: 18000, cals: 140, p: 12, c: 1,  f: 10, veg: true },
+            { id: 'n05', cat: 'snack', img: 'images/sua-chua-trai-cay-tuoi.jpg', name: 'Sữa Chua Trái Cây Tươi',                price: 30000, cals: 150, p: 7,  c: 24, f: 3,  veg: true }
         ];
         let DISHES = DEFAULT_DISHES.slice();
         let BY_ID = Object.fromEntries(DISHES.map(d => [d.id, d]));
@@ -269,6 +277,9 @@
 
         function esc(v) {
             return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        }
+        function fmtVnd(v) {
+            return Math.round(Number(v) || 0).toLocaleString('vi-VN') + 'đ';
         }
         function safeImgUrl(u) {
             const s = String(u || '').trim();
@@ -385,7 +396,9 @@
                 [...state.quick].every(id => QUICK.find(x => x.id === id).test(d)) &&
                 (!q || d.name.toLowerCase().includes(q))
             );
-            if (state.sort === 'cal-asc') list.sort((a, b) => a.cals - b.cals);
+            if (state.sort === 'price-asc') list.sort((a, b) => (Number(a.price) || 0) - (Number(b.price) || 0));
+            else if (state.sort === 'price-desc') list.sort((a, b) => (Number(b.price) || 0) - (Number(a.price) || 0));
+            else if (state.sort === 'cal-asc') list.sort((a, b) => a.cals - b.cals);
             else if (state.sort === 'cal-desc') list.sort((a, b) => b.cals - a.cals);
             else if (state.sort === 'protein-desc') list.sort((a, b) => b.p - a.p);
             else if (state.sort === 'fit-desc' && profile) list.sort((a, b) => scoreDish(b).score - scoreDish(a).score);
@@ -415,6 +428,7 @@
                             <span class="absolute bottom-1.5 right-1.5 sm:bottom-2 sm:right-2 bg-food-600 text-white text-[10px] sm:text-xs font-black px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg sm:rounded-xl shadow-md">${Number(d.cals)} kcal</span>
                         </div>
                         <h4 class="font-extrabold text-slate-900 text-[13px] sm:text-sm leading-snug mb-1">${esc(d.name)}</h4>
+                        <p class="text-sm sm:text-base font-black text-food-600 mb-1">${fmtVnd(d.price)}</p>
                         <p class="text-[10px] sm:text-[11px] font-bold text-slate-500 mb-2">P ${Number(d.p)}g · C ${Number(d.c)}g · F ${Number(d.f)}g</p>
                         <div class="flex flex-wrap gap-1 mb-2.5 sm:mb-3 text-[9px] sm:text-[10px] font-extrabold [&>span]:px-1.5 sm:[&>span]:px-2 [&>span]:py-0.5 [&>span]:rounded-full">${badges}</div>
                     </div>
@@ -484,13 +498,17 @@
         function clearCart() { cart = {}; persistCart(); renderMenu(); renderCart(); }
 
         const cartTotals = () => Object.entries(cart).reduce((t, [id, q]) => {
-            t.cals += BY_ID[id].cals * q; t.qty += q; return t;
-        }, { cals: 0, qty: 0 });
+            t.cals += BY_ID[id].cals * q;
+            t.price += (Number(BY_ID[id].price) || 0) * q;
+            t.qty += q;
+            return t;
+        }, { cals: 0, price: 0, qty: 0 });
 
         function renderCart() {
             const t = cartTotals();
             document.getElementById('floating-cart').classList.toggle('hidden', t.qty === 0);
             document.getElementById('cart-badge').textContent = t.qty;
+            document.getElementById('cart-price').textContent = fmtVnd(t.price);
             document.getElementById('cart-cals').textContent = t.cals.toLocaleString();
             document.getElementById('cart-sub').textContent = `Đã chọn ${t.qty} món`;
             const hasTarget = !!profile;
@@ -498,6 +516,7 @@
             document.getElementById('cart-kcal-unit').classList.toggle('hidden', hasTarget);
             if (hasTarget) document.getElementById('cart-target').textContent = profile.targetCalories.toLocaleString();
 
+            document.getElementById('modal-total-price').textContent = fmtVnd(t.price);
             document.getElementById('modal-total').textContent = t.cals.toLocaleString() + ' kcal';
             document.getElementById('modal-target-row').classList.toggle('hidden', !hasTarget);
             if (hasTarget) document.getElementById('modal-target').textContent = profile.targetCalories.toLocaleString() + ' kcal';
@@ -513,7 +532,8 @@
                             <div class="w-11 h-11 rounded-xl overflow-hidden bg-food-50 flex items-center justify-center shrink-0">${media(d, 'w-full h-full object-cover', 'text-2xl')}</div>
                             <div class="min-w-0">
                                 <h5 class="text-xs font-extrabold text-slate-900 truncate">${esc(d.name)}</h5>
-                                <span class="text-[11px] text-food-600 font-bold">${(d.cals * q).toLocaleString()} kcal</span>
+                                <span class="text-[11px] font-extrabold text-emerald-600">${fmtVnd((Number(d.price) || 0) * q)}</span>
+                                <span class="text-[10px] text-slate-400 font-bold"> · ${(d.cals * q).toLocaleString()} kcal</span>
                             </div>
                         </div>
                         <div class="flex items-center gap-1.5 shrink-0">
@@ -654,6 +674,7 @@
                     <div>
                         <div class="h-20 w-full rounded-xl overflow-hidden bg-gradient-to-br from-food-50 to-food-100 flex items-center justify-center mb-2">${media(d, 'w-full h-full object-cover', 'text-4xl')}</div>
                         <h5 class="text-[11px] font-extrabold text-slate-900 leading-snug mb-0.5">${esc(d.name)}</h5>
+                        <p class="text-xs font-black text-food-600 mb-0.5">${fmtVnd(d.price)}</p>
                         <p class="text-[10px] font-bold text-slate-500">${Number(d.cals)} kcal · P ${Number(d.p)}g</p>
                         <p class="text-[10px] font-bold text-food-600">${esc(sub)}</p>
                         ${fits ? '<span class="inline-block mt-1 px-1.5 py-0.5 rounded-full bg-food-100 text-food-700 text-[9px] font-extrabold">Hợp 1 bữa</span>' : ''}
@@ -720,7 +741,7 @@
         // Câu đọc có số đơn nên âm thanh được tạo sau khi đơn lưu xong.
         // Chờ âm thanh sẵn sàng (tối đa THANKS_WAIT_MS) rồi mới hiện popup và phát cùng lúc.
         const THANKS_WAIT_MS = 8000;
-        async function showThanks(id, name, linked) {
+        async function showThanks(id, name, linked, totalPrice) {
             stopThanksSpeak();
             const text = thanksTextFor(id);
             thanksText = text;
@@ -733,7 +754,7 @@
                 ]);
             }
 
-            document.getElementById('thanks-order').textContent = 'Đơn #' + id;
+            document.getElementById('thanks-order').textContent = 'Đơn #' + id + (totalPrice > 0 ? ' · ' + fmtVnd(totalPrice) : '');
             document.getElementById('thanks-msg').textContent = 'Cảm ơn bạn ' + name + ' đã đặt món! ' +
                 (linked ? 'Bạn có thể theo dõi tiến độ tại mục "Đơn của tôi".' : 'Đăng nhập ở trang chính để theo dõi tiến độ các đơn sau.');
             document.getElementById('thanks-link').classList.toggle('hidden', !linked);
@@ -850,7 +871,7 @@
             const phone = document.getElementById('order-phone').value.trim();
             if (!name) return errEl.textContent = 'Vui lòng nhập họ tên.';
             if (!/^[0-9+\s.-]{8,20}$/.test(phone)) return errEl.textContent = 'Số điện thoại không hợp lệ (8-20 ký tự).';
-            const items = Object.entries(cart).map(([id, qty]) => ({ id, name: BY_ID[id].name, cals: BY_ID[id].cals, qty, cat: BY_ID[id].cat }));
+            const items = Object.entries(cart).map(([id, qty]) => ({ id, name: BY_ID[id].name, cals: BY_ID[id].cals, price: Number(BY_ID[id].price) || 0, qty, cat: BY_ID[id].cat }));
             if (!items.length) return errEl.textContent = 'Khay ăn đang trống.';
 
             const notes = collectNotes();
@@ -870,7 +891,7 @@
                 cart = {}; persistCart(); renderMenu();
                 document.getElementById('note-extra').value = '';
                 btn.textContent = 'Đã lưu đơn, đang xác nhận...';
-                await showThanks(data.id, name, data.linked); // chờ âm thanh rồi hiện popup cùng lúc
+                await showThanks(data.id, name, data.linked, data.totalPrice); // chờ âm thanh rồi hiện popup cùng lúc
                 renderCart(); closeCart();
             } catch (err) {
                 errEl.textContent = err.message;

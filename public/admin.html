@@ -154,7 +154,7 @@
 
                     <!-- Cột phải: Thông tin món & dinh dưỡng -->
                     <div class="lg:col-span-7 space-y-4">
-                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <div class="sm:col-span-2">
                                 <label for="dish-name" class="block text-xs font-extrabold text-slate-300 uppercase mb-1.5">Tên món ăn <span class="text-rose-400">*</span></label>
                                 <input id="dish-name" type="text" required maxlength="120" placeholder="Ví dụ: Cơm Gạo Lứt Ức Gà Sốt Tiêu Đen"
@@ -169,6 +169,14 @@
                                     <option value="drink">🥤 Đồ uống</option>
                                     <option value="snack">🍎 Ăn nhẹ</option>
                                 </select>
+                            </div>
+                            <div>
+                                <div class="flex items-center justify-between mb-1.5">
+                                    <label for="dish-price" class="block text-xs font-extrabold text-emerald-400 uppercase">Giá tiền (VNĐ) <span class="text-rose-400">*</span></label>
+                                    <span id="price-preview" class="text-[11px] font-black text-emerald-300"></span>
+                                </div>
+                                <input id="dish-price" type="number" inputmode="numeric" required min="0" max="10000000" step="1000" placeholder="55000" oninput="updatePricePreview()"
+                                       class="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-sm font-black text-emerald-300 outline-none focus:ring-2 focus:ring-emerald-500">
                             </div>
                         </div>
 
@@ -279,6 +287,10 @@
         // Chống XSS
         function esc(v) {
             return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        }
+
+        function fmtVnd(v) {
+            return Math.round(Number(v) || 0).toLocaleString('vi-VN') + 'đ';
         }
 
         function safeImgUrl(u) {
@@ -521,6 +533,7 @@
                 const doneTime = o.completed_at ? new Date(o.completed_at).toLocaleString('vi-VN') : '';
                 const notes = parseNotes(o);
                 const hasAllergy = !!(notes && notes.allergies.length);
+                const orderTotalPrice = Number(o.total_price) || items.reduce((s, it) => s + (Number(it.price) || 0) * (Number(it.qty) || 0), 0);
                 const border = isNew
                     ? 'border-2 border-orange-500 new-order-card shadow-2xl shadow-orange-500/20'
                     : done ? 'border-emerald-500/30 opacity-75' : 'border-slate-800';
@@ -561,11 +574,17 @@
                         <div class="py-4 space-y-2">
                             <span class="text-xs font-bold text-slate-400 block uppercase">Chi Tiết Món Ăn:</span>
                             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                ${items.map(item => `
+                                ${items.map(item => {
+                                    const subPrice = (Number(item.price) || 0) * (Number(item.qty) || 0);
+                                    return `
                                     <div class="flex items-center justify-between gap-3 p-3 bg-slate-950/60 rounded-xl border border-slate-800/80">
                                         <span class="text-xs font-bold text-slate-200 min-w-0 break-words">${esc(item.name)}</span>
-                                        <span class="text-xs font-black text-orange-400 whitespace-nowrap">x${esc(item.qty)} (${Number(item.cals * item.qty).toLocaleString()} kcal)</span>
-                                    </div>`).join('')}
+                                        <div class="text-right whitespace-nowrap">
+                                            ${subPrice > 0 ? `<span class="text-xs font-black text-emerald-400 block">x${esc(item.qty)} · ${fmtVnd(subPrice)}</span>` : ''}
+                                            <span class="${subPrice > 0 ? 'text-[10px] font-bold text-orange-400/90' : 'text-xs font-black text-orange-400'}">${subPrice > 0 ? '' : `x${esc(item.qty)} (`}${Number(item.cals * item.qty).toLocaleString()} kcal${subPrice > 0 ? '' : ')'}</span>
+                                        </div>
+                                    </div>`;
+                                }).join('')}
                             </div>
                         </div>
 
@@ -573,9 +592,16 @@
                         ${renderNotes(o)}
 
                         <div class="pt-3 border-t border-slate-800 flex flex-col sm:flex-row justify-between sm:items-center gap-3 text-xs font-bold">
-                            <div>
-                                <span class="text-slate-400">Tổng Calo Khay Ăn: </span>
-                                <span class="text-orange-400 font-extrabold text-sm block sm:inline">${Number(o.total_calories).toLocaleString()} kcal / Mục tiêu: ${Number(o.target_calories_kcal || 0).toLocaleString()} kcal</span>
+                            <div class="space-y-0.5">
+                                ${orderTotalPrice > 0 ? `
+                                    <div>
+                                        <span class="text-slate-400">Tổng Tiền: </span>
+                                        <span class="text-emerald-400 font-black text-base">${fmtVnd(orderTotalPrice)}</span>
+                                    </div>` : ''}
+                                <div>
+                                    <span class="text-slate-400">Tổng Calo Khay Ăn: </span>
+                                    <span class="text-orange-400 font-extrabold text-sm block sm:inline">${Number(o.total_calories).toLocaleString()} kcal / Mục tiêu: ${Number(o.target_calories_kcal || 0).toLocaleString()} kcal</span>
+                                </div>
                             </div>
                             <div class="flex flex-wrap gap-2">
                                 ${done
@@ -799,6 +825,16 @@
             el.placeholder = (CAT_MAP[cat] && CAT_MAP[cat].emoji) || '🍽️';
         }
 
+        function updatePricePreview() {
+            const raw = document.getElementById('dish-price').value;
+            const el = document.getElementById('price-preview');
+            if (raw === '' || Number.isNaN(Number(raw)) || Number(raw) < 0) {
+                el.textContent = '';
+                return;
+            }
+            el.textContent = fmtVnd(raw);
+        }
+
         function updateMacroHint() {
             const p = parseFloat(document.getElementById('dish-p').value) || 0;
             const c = parseFloat(document.getElementById('dish-c').value) || 0;
@@ -826,6 +862,7 @@
             document.getElementById('dish-img-url').value = '';
             document.getElementById('dish-form-err').textContent = '';
             document.getElementById('macro-kcal-hint').innerHTML = '';
+            document.getElementById('price-preview').textContent = '';
             document.getElementById('dish-form-title').textContent = '⬆️ Upload Món Mới Lên Thực Đơn';
             document.getElementById('dish-form-sub').textContent = 'Món mới sẽ hiển thị ngay trên trang thực đơn của khách hàng.';
             document.getElementById('dish-edit-badge').classList.add('hidden');
@@ -847,6 +884,7 @@
 
             document.getElementById('dish-name').value = d.name;
             document.getElementById('dish-cat').value = d.cat;
+            document.getElementById('dish-price').value = Number(d.price) || 0;
             document.getElementById('dish-cals').value = d.cals;
             document.getElementById('dish-p').value = d.p;
             document.getElementById('dish-c').value = d.c;
@@ -868,6 +906,7 @@
             onImgUrlInput();
             syncDefaultEmoji();
             updateMacroHint();
+            updatePricePreview();
 
             document.getElementById('dish-form-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
@@ -944,6 +983,7 @@
                                 <span class="absolute top-2 left-2 px-2 py-0.5 rounded-lg bg-slate-950/80 backdrop-blur text-slate-200 text-[10px] font-bold border border-slate-700/80">${esc(catInfo.label)}</span>
                             </div>
                             <h3 class="text-sm font-extrabold text-white leading-snug break-words mb-1">${esc(d.name)}</h3>
+                            <p class="text-base font-black text-emerald-400 mb-1">${fmtVnd(d.price)}</p>
                             <p class="text-[11px] font-bold text-slate-400 mb-2">
                                 P <span class="text-amber-300">${Number(d.p)}g</span> ·
                                 C <span class="text-sky-300">${Number(d.c)}g</span> ·
@@ -982,6 +1022,7 @@
             const payload = {
                 name: document.getElementById('dish-name').value.trim(),
                 cat: document.getElementById('dish-cat').value,
+                price: Number(document.getElementById('dish-price').value),
                 cals: Number(document.getElementById('dish-cals').value),
                 p: Number(document.getElementById('dish-p').value),
                 c: Number(document.getElementById('dish-c').value),
