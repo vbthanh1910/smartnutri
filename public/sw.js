@@ -1,5 +1,5 @@
-// Service worker SmartNutri Eats
-const VERSION = 'v4'; // đổi số này mỗi lần cập nhật giao diện để khách nhận bản mới
+// Service worker Căn Tin Biết Nói
+const VERSION = 'v5'; // đổi số này mỗi lần cập nhật giao diện để khách nhận bản mới
 const STATIC = 'static-' + VERSION;
 const MUST_CACHE = ['/offline.html', '/manifest.json'];
 const OPTIONAL_CACHE = ['/tailwind.css', '/lucide.min.js']; // chỉ lưu nếu file đã tồn tại
